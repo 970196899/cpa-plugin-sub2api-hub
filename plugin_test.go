@@ -1,0 +1,501 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestPluginRegistration(t *testing.T) {
+	raw, err := handlePluginMethod(nil, methodPluginRegister, []byte(`{"schema_version":2}`))
+	if err != nil {
+		t.Fatalf("handlePluginMethod(register) error = %v", err)
+	}
+	var registration registrationResult
+	decodeEnvelopeResult(t, raw, &registration)
+	if registration.SchemaVersion != rpcSchemaVersion || !registration.Capabilities.ManagementAPI {
+		t.Fatalf("registration = %+v", registration)
+	}
+	if registration.Metadata.Name != pluginName || registration.Metadata.Version != pluginVersion || registration.Metadata.GitHubRepository != pluginRepository {
+		t.Fatalf("metadata = %+v", registration.Metadata)
+	}
+	if len(registration.Metadata.ConfigFields) != 1 {
+		t.Fatalf("ConfigFields = %#v, want data directory field", registration.Metadata.ConfigFields)
+	}
+	field := registration.Metadata.ConfigFields[0]
+	if field.Name != dataDirConfigKey || field.Type != "string" || field.EnumValues == nil || field.Description == "" {
+		t.Fatalf("ConfigFields[0] = %#v", field)
+	}
+}
+
+func TestDataDirFromLifecycle(t *testing.T) {
+	request, err := json.Marshal(lifecycleRequest{SchemaVersion: rpcSchemaVersion, ConfigYAML: []byte("enabled: true\npriority: 1\ndata-dir: ../persistent/sub2api\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := dataDirFromLifecycle(request)
+	if err != nil {
+		t.Fatalf("dataDirFromLifecycle() error = %v", err)
+	}
+	if got != "../persistent/sub2api" {
+		t.Fatalf("dataDirFromLifecycle() = %q", got)
+	}
+	if got, err = dataDirFromLifecycle([]byte(`{"schema_version":2}`)); err != nil || got != "" {
+		t.Fatalf("dataDirFromLifecycle(default) = %q, %v", got, err)
+	}
+	for _, invalid := range [][]byte{
+		[]byte(`{"schema_version":`),
+		mustLifecycleRequest(t, "data-dir: [invalid]\n"),
+	} {
+		if _, errInvalid := dataDirFromLifecycle(invalid); errInvalid == nil {
+			t.Fatalf("dataDirFromLifecycle(%q) error = nil", invalid)
+		}
+	}
+}
+
+func TestConfigureRuntimeSwitchesDataDirectory(t *testing.T) {
+	shutdownRuntime()
+	root := t.TempDir()
+	t.Cleanup(shutdownRuntime)
+	modulePath := filepath.Join(root, "plugins", "sub2api-balance.so")
+	firstRequest := mustLifecycleRequest(t, "data-dir: first-data\n")
+	if err := configureRuntimeAt(modulePath, firstRequest); err != nil {
+		t.Fatalf("configureRuntimeAt(first) error = %v", err)
+	}
+	runtimeMu.Lock()
+	firstApp, firstDir := runtimeApp, runtimeDir
+	runtimeMu.Unlock()
+	wantFirst, err := pluginDataDir(modulePath, "first-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstApp == nil || firstDir != wantFirst || firstApp.dataDir != wantFirst {
+		t.Fatalf("first runtime = app %p, dir %q", firstApp, firstDir)
+	}
+	if err = configureRuntimeAt(modulePath, firstRequest); err != nil {
+		t.Fatalf("configureRuntimeAt(same) error = %v", err)
+	}
+	runtimeMu.Lock()
+	sameApp := runtimeApp
+	runtimeMu.Unlock()
+	if sameApp != firstApp {
+		t.Fatal("unchanged data-dir replaced the runtime")
+	}
+
+	secondDir := filepath.Join(root, "second-data")
+	if err = configureRuntimeAt(modulePath, mustLifecycleRequest(t, "data-dir: "+secondDir+"\n")); err != nil {
+		t.Fatalf("configureRuntimeAt(second) error = %v", err)
+	}
+	runtimeMu.Lock()
+	secondApp, gotSecondDir := runtimeApp, runtimeDir
+	runtimeMu.Unlock()
+	if secondApp == nil || secondApp == firstApp || gotSecondDir != filepath.Clean(secondDir) {
+		t.Fatalf("second runtime = app %p, dir %q", secondApp, gotSecondDir)
+	}
+	if errPing := firstApp.store.db.Ping(); errPing == nil {
+		t.Fatal("previous runtime database is still open")
+	}
+}
+
+func mustLifecycleRequest(t *testing.T, configYAML string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(lifecycleRequest{SchemaVersion: rpcSchemaVersion, ConfigYAML: []byte(configYAML)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestManagementRegistrationUsesExactRoutes(t *testing.T) {
+	if apiPathPrefix != "/sub2api-balance" {
+		t.Fatalf("apiPathPrefix = %q, want Manager Plus-compatible plugin path", apiPathPrefix)
+	}
+	raw, err := handlePluginMethod(nil, methodManagementRegister, nil)
+	if err != nil {
+		t.Fatalf("handlePluginMethod(management.register) error = %v", err)
+	}
+	var registration managementRegistrationResponse
+	decodeEnvelopeResult(t, raw, &registration)
+	want := map[string]string{
+		http.MethodGet + " " + apiPathPrefix + "/state":     "",
+		http.MethodPut + " " + apiPathPrefix + "/settings":  "",
+		http.MethodPut + " " + apiPathPrefix + "/providers": "",
+		http.MethodPost + " " + apiPathPrefix + "/refresh":  "",
+		http.MethodGet + " " + apiPathPrefix + "/history":   "",
+		http.MethodPost + " " + apiPathPrefix + "/cleanup":  "",
+	}
+	if len(registration.Routes) != len(want) {
+		t.Fatalf("route count = %d, want %d", len(registration.Routes), len(want))
+	}
+	for _, route := range registration.Routes {
+		key := route.Method + " " + route.Path
+		if _, found := want[key]; !found {
+			t.Fatalf("unexpected route %q", key)
+		}
+		delete(want, key)
+	}
+	if len(registration.Resources) != 1 || registration.Resources[0].Path != resourcePath || registration.Resources[0].Menu != pluginMenu {
+		t.Fatalf("resources = %+v", registration.Resources)
+	}
+}
+
+func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
+	response := handleManagement(nil, managementRequest{Method: http.MethodGet, Path: resourceFullPath})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("resource status = %d", response.StatusCode)
+	}
+	body := string(response.Body)
+	for _, required := range []string{
+		"请输入 Management Key",
+		"记住 Management Key",
+		`id="rememberExpiryField"`,
+		`<option value="3" data-i18n="login.days3">3 天</option>`,
+		`<option value="7" data-i18n="login.days7" selected>7 天</option>`,
+		`<option value="30" data-i18n="login.days30">30 天</option>`,
+		`<option value="90" data-i18n="login.days90">90 天</option>`,
+		`<option value="never" data-i18n="login.never">永不过期</option>`,
+		"localStorage.setItem(KEY_STORAGE, JSON.stringify(stored))",
+		"const stored = {version:KEY_STORAGE_VERSION,key,expires_at:expiresAt}",
+		"Date.now() >= expiresAt",
+		"旧版或无效的已保存 Key 已清除",
+		"const remembered = readRememberedKey();",
+		"await login(remembered.key,true,remembered.expiresAt)",
+		"退出并忘记 Key",
+		"额度监控",
+		"供应商配置",
+		`id="monitorPage"`,
+		`id="configPage"`,
+		`id="bootView" class="boot-screen"`,
+		`id="loginView" class="login hidden"`,
+		"showLogin(remembered?.expired ? t('error.rememberedExpiredPrompt') : remembered?.invalid ? t('error.rememberedInvalid') : '')",
+		"el('bootView').classList.add('hidden')",
+		"min-height:100dvh",
+		`id="clearGlobalProxy" class="btn btn-danger" type="button"`,
+		`class="btn btn-small btn-danger provider-proxy-clear"`,
+		`id="autoRefresh" type="checkbox"`,
+		`id="intervalField"`,
+		"el('intervalField').classList.toggle('hidden', !el('autoRefresh').checked)",
+		`id="usageDays" type="number" min="1" max="90" required`,
+		`id="usageStartDate" type="text" inputmode="numeric" maxlength="10" autocomplete="off" spellcheck="false" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD"`,
+		`id="usageEndDate" type="text" inputmode="numeric" maxlength="10" autocomplete="off" spellcheck="false" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD"`,
+		`id="usageTimezone" type="text"`,
+		`id="retryCount" type="number" min="0" max="5"`,
+		"retry_count:retryCount",
+		"state?.active_batch ? 1500 : 30000",
+		"batch.retrying",
+		"account_cost:'field.accountCost'",
+		`class="query-groups"`,
+		`legend data-i18n="section.dailyUsage"`,
+		`legend data-i18n="section.modelStats"`,
+		"const isISODate = value => {",
+		"error.usageDateFormat",
+		"usage_days:usageDays",
+		"usage_start_date:usageStartDate",
+		"usage_end_date:usageEndDate",
+		"usage_timezone:usageTimezone",
+		"usageQueryMetadata(snapshot.usage_query,'daily')",
+		"usageQueryMetadata(snapshot.usage_query,'model')",
+		`class="detail-query-meta"`,
+		"billingHTML(snapshot.billing,snapshot.billing_error)",
+		"formatMultiplier(billing.effective_rate_multiplier)",
+		"input.addEventListener('change', handleProviderToggle)",
+		"将删除该供应商的已保存探测历史",
+		"state.providers = response.providers || []",
+		"daily_usage",
+		"model_stats",
+		"rate_limits",
+		"subscription",
+		"cli-proxy-theme",
+		"data-theme",
+		"MutationObserver",
+		"prefers-color-scheme",
+		"--shadow:0 1px 2px #2428300a",
+		"--bg-secondary:#15171b",
+		"--tab-active:transparent",
+		"--monitor-card:color-mix(in srgb,var(--app-surface,#1b1e23) 28%,#1b1e23 72%)",
+		"--monitor-head:color-mix(in srgb,var(--app-surface-muted,#22262c) 28%,#22262c 72%)",
+		"--monitor-border:color-mix(in srgb,var(--app-border,#30363f) 28%,#30363f 72%)",
+		"--shadow:0 1px 2px #090b0f66",
+		"--radius-md:6px",
+		"/v0/management/sub2api-balance",
+		"headers.set('Authorization', 'Bearer ' + managementKey)",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("resource page does not contain %q", required)
+		}
+	}
+	if strings.Contains(body, "sessionStorage") {
+		t.Fatal("resource page uses sessionStorage instead of the requested remembered key")
+	}
+	for _, removed := range []string{"保存标记", `id="saveProviders"`, `id="clearGlobalProxy" type="checkbox"`, `<details class="monitor-card" open`, "section.usageQuery", "usageQueryHTML(", "date-input-placeholder", "date-empty", `type="date"`, "syncDateInputs"} {
+		if strings.Contains(body, removed) {
+			t.Fatalf("resource page still contains obsolete interaction %q", removed)
+		}
+	}
+	for _, forbidden := range []string{"/v0/management/plugins/sub2api-balance", "X-Management-Key"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("resource page contains incompatible auth contract %q", forbidden)
+		}
+	}
+	for _, obsoleteColor := range []string{"#151412", "#25221f", "#2c2824"} {
+		if strings.Contains(body, obsoleteColor) {
+			t.Fatalf("resource page still contains obsolete dark theme color %q", obsoleteColor)
+		}
+	}
+	if response.Headers.Get("Content-Security-Policy") == "" {
+		t.Fatal("resource page has no Content-Security-Policy")
+	}
+	for _, request := range []managementRequest{
+		{Method: http.MethodPost, Path: resourceFullPath},
+		{Method: http.MethodGet, Path: "/v0/resource/plugins/other/open"},
+		{Method: http.MethodGet, Path: resourceFullPath + "/extra"},
+	} {
+		if got := handleManagement(nil, request); got.StatusCode != http.StatusNotFound {
+			t.Fatalf("unexpected resource route %s %s returned %d", request.Method, request.Path, got.StatusCode)
+		}
+	}
+}
+
+func TestResourcePageUsesProviderMasterDetailMonitor(t *testing.T) {
+	response := handleManagement(nil, managementRequest{Method: http.MethodGet, Path: resourceFullPath})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("resource status = %d", response.StatusCode)
+	}
+	body := string(response.Body)
+	for _, required := range []string{
+		`id="monitorWorkspace" class="monitor-workspace"`,
+		`id="providerRailList" class="provider-rail-list"`,
+		`id="providerFilter" class="provider-filter" type="search"`,
+		`id="providerSelect"`,
+		`id="providerDetail" class="provider-detail"`,
+		`id="cleanupTab" class="tab-button"`,
+		`id="cleanupPage" class="tab-page hidden"`,
+		`'cleanup-manual-provider'`,
+		`'cleanup-auto-provider'`,
+		`class="toolbar monitor-toolbar"`,
+		`class="provider-detail-balance-label"`,
+		`class="detail-section billing-section"`,
+		"--monitor-border-strong:color-mix(",
+		"--monitor-section:color-mix(",
+		"--monitor-section-raised:color-mix(",
+		"--monitor-section-accent:var(--monitor-section-raised)",
+		"border:1px solid var(--monitor-border-strong)",
+		"background:var(--monitor-section-accent)",
+		".tabs>.tab-button:hover:not(:disabled)",
+		".tabs>.tab-button:active:not(:disabled)",
+		".tabs>.tab-button:focus-visible",
+		".tabs>.tab-button[aria-selected=true]:hover:not(:disabled)",
+		".summary-cell{min-width:0;padding:15px 18px",
+		".definition-item{min-width:min(180px,100%);flex:1 1 180px;padding:13px 14px",
+		"th,td{padding:11px 12px",
+		"grid-template-columns:repeat(4,minmax(0,1fr))",
+		"overflow:visible;background:var(--monitor-card)",
+		"let selectedProviderID = '';",
+		"let providerFilter = '';",
+		"let monitorDetailMode = 'current';",
+		"function selectMonitorProvider(providerID)",
+		"function renderSelectedProvider(provider)",
+		"async function loadProviderHistory(provider)",
+		"requestID !== historyRequestID || selectedProviderID !== provider.id",
+		"const railScrollTop = selectionChanged ? 0 : rail.scrollTop;",
+		"visibleProviders.length === providers.length",
+		"el('providerFilter').addEventListener('input'",
+		"container.querySelector('.provider-detail-content').scrollTop = detailScrollTop;",
+		"el('providerSelect').addEventListener('change'",
+		"@media(max-width:900px){.monitor-workspace{display:block",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("resource page does not contain master-detail monitor contract %q", required)
+		}
+	}
+	for _, obsolete := range []string{
+		`<details class="monitor-card"`,
+		`data-mode="data"`,
+		"const expandedProviderIDs = new Set()",
+		"detail.addEventListener('toggle'",
+		`id="historySection"`,
+		"scrollIntoView({behavior:'smooth'",
+		"height:clamp(620px",
+		"provider-detail-content{min-width:0;min-height:0;flex:1;overflow:auto",
+	} {
+		if strings.Contains(body, obsolete) {
+			t.Fatalf("resource page still contains obsolete monitor interaction %q", obsolete)
+		}
+	}
+}
+
+func TestResourcePageRerendersProviderControlsWhenRefreshStateChanges(t *testing.T) {
+	response := handleManagement(nil, managementRequest{Method: http.MethodGet, Path: resourceFullPath})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("resource status = %d", response.StatusCode)
+	}
+	body := string(response.Body)
+	for _, required := range []string{
+		"const batchWasActive = Boolean(state.active_batch);",
+		"if (renderConfig || batchWasActive !== Boolean(state.active_batch)) renderProviderConfig();",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("resource page does not contain refresh-state control update %q", required)
+		}
+	}
+}
+
+func TestResourcePageSupportsManagerLanguages(t *testing.T) {
+	response := handleManagement(nil, managementRequest{Method: http.MethodGet, Path: resourceFullPath})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("resource status = %d", response.StatusCode)
+	}
+	body := string(response.Body)
+	const startMarker = `<script id="translations" type="application/json">`
+	start := strings.Index(body, startMarker)
+	if start < 0 {
+		t.Fatal("resource page does not contain embedded translations")
+	}
+	start += len(startMarker)
+	end := strings.Index(body[start:], "</script>")
+	if end < 0 {
+		t.Fatal("resource page translations are not closed")
+	}
+	var translations map[string]map[string]string
+	if err := json.Unmarshal([]byte(body[start:start+end]), &translations); err != nil {
+		t.Fatalf("decode translations: %v", err)
+	}
+	reference := translations["zh-CN"]
+	if len(reference) == 0 {
+		t.Fatal("Simplified Chinese translations are empty")
+	}
+	placeholderPattern := regexp.MustCompile(`\{[a-zA-Z0-9_]+\}`)
+	expectedAccountCost := map[string]string{
+		"zh-CN": "账户费用",
+		"zh-TW": "帳戶費用",
+		"en":    "Account cost",
+		"ru":    "Стоимость аккаунта",
+	}
+	for _, language := range []string{"zh-CN", "zh-TW", "en", "ru"} {
+		messages, ok := translations[language]
+		if !ok {
+			t.Fatalf("translations do not contain %q", language)
+		}
+		if len(messages) != len(reference) {
+			t.Fatalf("%s translation count = %d, want %d", language, len(messages), len(reference))
+		}
+		if messages["field.accountCost"] != expectedAccountCost[language] {
+			t.Fatalf("%s account cost translation = %q, want %q", language, messages["field.accountCost"], expectedAccountCost[language])
+		}
+		for key := range reference {
+			if strings.TrimSpace(messages[key]) == "" {
+				t.Fatalf("%s translation %q is empty", language, key)
+			}
+			referencePlaceholders := placeholderPattern.FindAllString(reference[key], -1)
+			translatedPlaceholders := placeholderPattern.FindAllString(messages[key], -1)
+			for _, placeholder := range append(referencePlaceholders, translatedPlaceholders...) {
+				if strings.Count(reference[key], placeholder) != strings.Count(messages[key], placeholder) {
+					t.Fatalf("%s translation %q has mismatched placeholder %q", language, key, placeholder)
+				}
+			}
+		}
+	}
+	keyPattern := regexp.MustCompile(`(?:data-i18n(?:-placeholder|-aria)?="|\bt\(')([a-zA-Z0-9_.]+)`)
+	for _, match := range keyPattern.FindAllStringSubmatch(body, -1) {
+		if _, ok := reference[match[1]]; !ok {
+			t.Fatalf("resource page uses unknown translation key %q", match[1])
+		}
+	}
+	for _, required := range []string{
+		"const LANGUAGE_STORAGE = 'cli-proxy-language';",
+		"window.parent.document.documentElement.lang",
+		"window.parent.localStorage.getItem(LANGUAGE_STORAGE)",
+		"localStorage.getItem(LANGUAGE_STORAGE)",
+		"attributeFilter:['lang']",
+		"event.key === LANGUAGE_STORAGE",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("resource page does not contain language integration %q", required)
+		}
+	}
+}
+
+func TestManagementStateDoesNotExposeSecrets(t *testing.T) {
+	app := newTestApplication(t, &testProber{})
+	providerProxy := "http://user:proxy-password@127.0.0.1:7890"
+	if _, err := app.replaceProviders(context.Background(), []ProviderInput{{
+		SourceType: "openai-compatibility", SourceRef: "auth-1", Name: "provider",
+		BaseURL: "https://sub2api.example.com", APIKey: "sk-super-secret", ProxyURL: &providerProxy,
+	}}); err != nil {
+		t.Fatalf("replaceProviders() error = %v", err)
+	}
+	globalProxy := "http://global-user:global-password@127.0.0.1:7891"
+	if _, err := app.updateSettings(context.Background(), SettingsUpdate{GlobalProxy: &globalProxy}); err != nil {
+		t.Fatalf("updateSettings() error = %v", err)
+	}
+
+	request := managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state"}
+	response := handleManagement(app, request)
+	if response.StatusCode != http.StatusOK || !json.Valid(response.Body) {
+		t.Fatalf("state response = %d %s", response.StatusCode, response.Body)
+	}
+	for _, secret := range []string{"sk-super-secret", "proxy-password", "global-password"} {
+		if bytes.Contains(response.Body, []byte(secret)) {
+			t.Fatalf("state response exposes %q", secret)
+		}
+	}
+	if !bytes.Contains(response.Body, []byte(`"data_dir"`)) {
+		t.Fatalf("state response does not expose data directory: %s", response.Body)
+	}
+}
+
+func TestManagementHandleEnvelopeBase64EncodesBody(t *testing.T) {
+	request, err := json.Marshal(managementRequest{Method: http.MethodGet, Path: resourceFullPath})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	raw, err := handlePluginMethod(nil, methodManagementHandle, request)
+	if err != nil {
+		t.Fatalf("handlePluginMethod(management.handle) error = %v", err)
+	}
+	var envelope rpcEnvelope
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	var encoded struct {
+		StatusCode int    `json:"StatusCode"`
+		Body       string `json:"Body"`
+	}
+	if err := json.Unmarshal(envelope.Result, &encoded); err != nil {
+		t.Fatalf("unmarshal management result: %v", err)
+	}
+	body, err := base64.StdEncoding.DecodeString(encoded.Body)
+	if err != nil {
+		t.Fatalf("decode Body: %v", err)
+	}
+	if encoded.StatusCode != http.StatusOK || !bytes.HasPrefix(body, []byte("<!doctype html>")) {
+		t.Fatalf("management result = %d %q", encoded.StatusCode, body)
+	}
+}
+
+func TestUnknownManagementPathReturnsNotFound(t *testing.T) {
+	response := handleManagement(nil, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state/extra"})
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.StatusCode)
+	}
+}
+
+func decodeEnvelopeResult(t *testing.T, raw []byte, target any) {
+	t.Helper()
+	var envelope rpcEnvelope
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if !envelope.OK || envelope.Error != nil {
+		t.Fatalf("envelope = %+v", envelope)
+	}
+	if err := json.Unmarshal(envelope.Result, target); err != nil {
+		t.Fatalf("unmarshal envelope result: %v", err)
+	}
+}

@@ -1,0 +1,2293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sub2API 额度监控</title>
+  <script>
+    (() => {
+      const resolveTheme = () => {
+        try {
+          const parentTheme = window.parent !== window && window.parent.document.documentElement.getAttribute('data-theme');
+          if (parentTheme === 'dark' || parentTheme === 'white') return parentTheme;
+        } catch {}
+        let preference = 'auto';
+        try {
+          const stored = JSON.parse(localStorage.getItem('cli-proxy-theme') || 'null');
+          preference = stored?.state?.theme || stored?.theme || preference;
+        } catch {}
+        if (preference === 'dark' || preference === 'white') return preference;
+        return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'white';
+      };
+      document.documentElement.setAttribute('data-theme', resolveTheme());
+    })();
+  </script>
+  <style>
+    :root{color-scheme:light;--bg-secondary:#f5f6f8;--bg-primary:#fbfcfd;--bg-tertiary:#f0f2f5;--bg-hover:#e9edf2;--floating-surface:#fbfcfd;--text-primary:#242830;--text-secondary:#626a76;--text-tertiary:#89919d;--text-quaternary:#b3bac4;--border-color:#dce2e8;--border-primary:#c9d1da;--border-hover:#aab5c2;--primary-color:#2f6fae;--primary-hover:#285f98;--primary-active:#225283;--primary-contrast:#fbfcfd;--success-color:#2f7959;--error-color:#b85056;--warning-color:#986b20;--info-color:#2f6fae;--shadow:0 1px 2px #2428300a;--floating-shadow:0 14px 38px #24283017;--radius-md:6px;--tab-shell:transparent;--tab-active:transparent;--tab-border:#dce2e8;--tab-active-border:#2f6fae;--monitor-card:color-mix(in srgb,var(--app-surface,#fbfcfd) 64%,#fbfcfd 36%);--monitor-head:color-mix(in srgb,var(--app-surface-muted,#f0f2f5) 64%,#f0f2f5 36%);--monitor-head-hover:color-mix(in srgb,var(--primary-color) 5%,var(--monitor-card));--monitor-border:color-mix(in srgb,var(--app-border,#dce2e8) 64%,#dce2e8 36%);--monitor-shadow:none;--monitor-border-strong:color-mix(in srgb,var(--monitor-border) 84%,var(--text-secondary) 16%);--monitor-section:color-mix(in srgb,var(--monitor-head) 76%,var(--monitor-card));--monitor-section-raised:color-mix(in srgb,var(--monitor-card) 96%,var(--text-primary) 4%);--bg:var(--bg-secondary);--surface:var(--bg-primary);--line:var(--border-color);--line-strong:var(--border-primary);--text:var(--text-primary);--muted:var(--text-secondary);--accent:var(--primary-color);--accent-hover:var(--primary-hover);--success:var(--success-color);--danger:var(--error-color);--warning:var(--warning-color);--info:var(--info-color);--radius:var(--radius-md);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI","Noto Sans SC","Helvetica Neue",sans-serif}
+    [data-theme=white]{color-scheme:light;--bg-secondary:#f5f6f8;--bg-primary:#fbfcfd;--bg-tertiary:#f0f2f5;--bg-hover:#e9edf2;--floating-surface:#fbfcfd;--text-primary:#242830;--text-secondary:#626a76;--text-tertiary:#89919d;--text-quaternary:#b3bac4;--border-color:#dce2e8;--border-primary:#c9d1da;--border-hover:#aab5c2;--primary-color:#2f6fae;--primary-hover:#285f98;--primary-active:#225283;--primary-contrast:#fbfcfd;--shadow:0 1px 2px #2428300a;--floating-shadow:0 14px 38px #24283017;--radius-md:6px;--tab-shell:transparent;--tab-active:transparent;--tab-border:#dce2e8;--tab-active-border:#2f6fae;--monitor-card:color-mix(in srgb,var(--app-surface,#fbfcfd) 64%,#fbfcfd 36%);--monitor-head:color-mix(in srgb,var(--app-surface-muted,#f0f2f5) 64%,#f0f2f5 36%);--monitor-head-hover:color-mix(in srgb,var(--primary-color) 5%,var(--monitor-card));--monitor-border:color-mix(in srgb,var(--app-border,#dce2e8) 64%,#dce2e8 36%);--monitor-shadow:none}
+    [data-theme=dark]{color-scheme:dark;--bg-secondary:#15171b;--bg-primary:#1b1e23;--bg-tertiary:#22262c;--bg-hover:#292e35;--floating-surface:#22262c;--text-primary:#f2f3f5;--text-secondary:#b2b6bd;--text-tertiary:#878d96;--text-quaternary:#626a75;--border-color:#30363f;--border-primary:#3d4550;--border-hover:#56616f;--primary-color:#3671ad;--primary-hover:#3b76b0;--primary-active:#2c6298;--primary-contrast:#f7f9fc;--success-color:#67b88c;--error-color:#dc777b;--warning-color:#d2a45c;--info-color:#4d86bd;--shadow:0 1px 2px #090b0f66;--floating-shadow:0 16px 36px #090b0f8a;--radius-md:6px;--tab-shell:transparent;--tab-active:transparent;--tab-border:#30363f;--tab-active-border:#3671ad;--monitor-card:color-mix(in srgb,var(--app-surface,#1b1e23) 28%,#1b1e23 72%);--monitor-head:color-mix(in srgb,var(--app-surface-muted,#22262c) 28%,#22262c 72%);--monitor-head-hover:color-mix(in srgb,var(--primary-color) 5%,var(--monitor-card));--monitor-border:color-mix(in srgb,var(--app-border,#30363f) 28%,#30363f 72%);--monitor-shadow:none}
+    :root{--monitor-section-accent:var(--monitor-section-raised)}
+    :root:not([data-theme]),[data-theme=white]{--text-tertiary:#68727f}
+    *{box-sizing:border-box;letter-spacing:0}
+    html,body{min-height:100%;background:var(--bg-secondary)}
+    body{margin:0;background:var(--bg);color:var(--text);transition:background-color .2s,color .2s}
+    button,input,select{font:inherit}button{cursor:pointer}.hidden{display:none!important}
+    h1,h2,h3,h4,p{margin-top:0}h2{font-size:18px;line-height:1.25;margin-bottom:0}h3{font-size:15px;margin-bottom:0}h4{font-size:13px;margin:0 0 12px;color:var(--text-secondary)}
+    label{display:block;font-weight:600;margin-bottom:6px}
+    input[type=text],input[type=password],input[type=number],input[type=search],select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg-secondary);color:var(--text);padding:0 12px;outline:none;transition:border-color .15s,box-shadow .15s}
+    input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}input::placeholder{color:var(--text-tertiary)}
+    input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+    .btn{min-height:38px;border:1px solid var(--line);border-radius:6px;background:var(--bg-tertiary);color:var(--text);padding:8px 14px;font-weight:600;white-space:nowrap;transition:background-color .15s,border-color .15s,color .15s,transform .12s}
+    .btn:hover{background:var(--bg-hover);border-color:var(--border-hover)}.btn:disabled{cursor:not-allowed;opacity:.5}
+    .btn:active:not(:disabled){transform:translateY(1px)}.btn:focus-visible{outline:2px solid var(--info);outline-offset:2px}.btn-primary{border-color:var(--accent);background:var(--accent);color:var(--primary-contrast)}.btn-primary:hover{border-color:var(--accent-hover);background:var(--accent-hover)}
+    .btn-danger{color:var(--danger)}.btn-small{min-height:30px;padding:4px 9px;font-size:12px}
+    .boot-screen{min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg)}.boot-card{display:grid;justify-items:center;gap:16px;color:var(--muted);text-align:center}.boot-mark{position:relative;width:52px;height:52px;border:1px solid var(--line-strong);border-radius:16px;background:var(--surface);box-shadow:var(--shadow)}.boot-mark::before{content:"";position:absolute;inset:11px;border:2px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:boot-spin .9s linear infinite}.boot-mark::after{content:"";position:absolute;inset:17px;border-radius:50%;background:var(--accent);opacity:.14}.boot-label{margin:0;font-size:13px;font-weight:650}.boot-subtitle{margin:-10px 0 0;color:var(--text-tertiary);font-size:12px}@keyframes boot-spin{to{transform:rotate(360deg)}}
+    .login{min-height:100dvh;display:grid;place-items:center;padding:40px 24px}.login-shell{width:min(940px,100%);display:grid;grid-template-columns:minmax(0,1.05fr) minmax(360px,.95fr);background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 18px 50px color-mix(in srgb,var(--text) 10%,transparent);overflow:hidden}.login-intro{display:flex;flex-direction:column;justify-content:space-between;min-height:480px;padding:48px;background:var(--bg-tertiary)}.login-eyebrow{margin-bottom:20px;color:var(--info);font:700 11px/1 ui-monospace,SFMono-Regular,Consolas,monospace;text-transform:uppercase}.login-intro h1{max-width:9ch;margin:0;font-size:clamp(34px,5vw,58px);line-height:1.02}.login-intro p{max-width:34ch;margin:18px 0 0;color:var(--muted);font-size:15px;line-height:1.7}.login-note{display:flex;align-items:center;gap:9px;margin:28px 0 0;color:var(--text-secondary);font-size:12px}.login-note::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 4px color-mix(in srgb,var(--success) 16%,transparent)}.login-panel{align-self:center;width:100%;padding:48px}.login-panel h2{margin:0 0 8px;font-size:22px}.login-panel>p{color:var(--muted);margin-bottom:28px}.login .btn-primary{width:100%;min-height:42px;margin-top:16px}.remember-row{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--text-secondary);font-weight:500}.remember-row label{margin:0}.remember-expiry{margin-top:14px}.message{min-height:20px;margin-top:12px;color:var(--danger)}
+    .app{min-height:100dvh}.topbar{height:64px;background:color-mix(in srgb,var(--surface) 96%,transparent);display:flex;align-items:center;justify-content:space-between;gap:18px;padding:0 clamp(18px,4vw,52px);border-bottom:1px solid var(--line);backdrop-filter:blur(16px)}
+    .brand{font-size:18px;font-weight:700}.top-actions,.toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.version{color:var(--muted);font-size:12px}
+    .topbar .btn{min-height:32px;padding:5px 10px;background:transparent;color:var(--text-secondary)}.topbar .btn:hover{background:var(--bg-tertiary);color:var(--text-primary)}
+    main{max-width:1560px;margin:0 auto;padding:24px clamp(18px,4vw,52px) 48px}.tabs{display:flex;gap:24px;padding:0;background:transparent;border:0;border-bottom:1px solid var(--tab-border);border-radius:0;margin-bottom:26px}
+    .tab-button{min-width:0;height:44px;padding:0 2px!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;background:transparent!important;color:var(--muted)!important;font-weight:650;transition:color .15s,border-color .15s}.tabs>.tab-button:hover:not(:disabled),.tabs>.tab-button:active:not(:disabled),.tabs>.tab-button:focus-visible{border-color:transparent!important;border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.tabs>.tab-button[aria-selected=true],.tabs>.tab-button[aria-selected=true]:hover:not(:disabled),.tabs>.tab-button[aria-selected=true]:active:not(:disabled),.tabs>.tab-button[aria-selected=true]:focus-visible{border-color:transparent!important;border-bottom-color:var(--tab-active-border)!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.tabs>.tab-button:focus-visible{outline:2px solid var(--info)!important;outline-offset:2px}
+    .tab-page{min-width:0}.band{background:var(--surface);border:1px solid var(--line);border-radius:8px;margin:0 0 28px;padding:22px}
+    .section-head,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px}.section-head{margin-bottom:12px}.toolbar{margin:0 0 12px}.muted{color:var(--muted)}.small{font-size:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    .settings-grid{display:grid;grid-template-columns:minmax(240px,1.7fr) minmax(105px,.55fr) minmax(105px,.55fr) minmax(130px,.65fr) minmax(110px,.55fr) auto;gap:12px;align-items:end}.query-settings{margin-top:18px;padding:15px 16px 14px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--info) 4%,var(--surface));box-shadow:0 1px 0 #ffffff08 inset}.query-settings h3{margin:0 0 12px;font-size:14px}.query-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.query-group{min-width:0;margin:0;padding:10px 13px 13px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.query-group legend{padding:0 6px;color:var(--text-secondary);font-size:12px;font-weight:700}.query-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.query-grid>div{min-width:0}.query-grid label{color:var(--text-secondary);font-size:12px}.query-hint{margin:11px 0 0;padding-left:1px}.proxy-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.toggle-row{height:40px;display:flex;align-items:center;gap:8px}.toggle-row label{margin:0;font-weight:500}.settings-actions{display:flex;gap:8px;align-items:end}
+    .monitor-toolbar{min-height:50px;margin-bottom:14px}.monitor-heading h2{font-size:20px}.monitor-heading .small{display:block;margin-top:3px}.monitor-actions{display:flex;align-items:center;gap:14px}.statusline{display:flex;align-items:center;gap:8px;color:var(--muted);min-height:38px}.monitor-actions .statusline{padding-right:14px;border-right:1px solid var(--line)}.dot{width:7px;height:7px;border-radius:50%;background:var(--text-tertiary)}.dot.running{background:var(--info);box-shadow:0 0 0 4px color-mix(in srgb,var(--info) 16%,transparent)}.dot.ok{background:var(--success)}.dot.error{background:var(--danger)}
+    .monitor-workspace{display:grid;grid-template-columns:minmax(260px,292px) minmax(0,1fr);gap:20px;min-height:0;height:auto;background:transparent;border:0;border-radius:0;overflow:visible;box-shadow:none}.provider-rail{position:sticky;top:16px;align-self:start;min-width:0;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card);box-shadow:var(--monitor-shadow)}.provider-rail-head{height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-card);color:var(--text-secondary);font-size:12px;font-weight:650}.provider-rail-count{font-variant-numeric:tabular-nums}.provider-rail-search{padding:9px 10px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-head)}.provider-filter{height:34px!important;min-height:34px!important;border-radius:6px!important;background:var(--monitor-card)!important;font-size:12px}.provider-filter::-webkit-search-cancel-button{opacity:.55}.provider-rail-list{min-height:0;flex:1;overflow:auto;scrollbar-color:var(--border-primary) transparent;scrollbar-width:thin}.provider-rail-empty{padding:30px 14px;color:var(--muted);font-size:12px;text-align:center}.provider-rail-item{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 38px;border-bottom:1px solid var(--monitor-border);background:transparent;transition:background-color .16s}.provider-rail-item:last-child{border-bottom:0}.provider-rail-item:hover{background:var(--monitor-head-hover)}.provider-rail-item.selected{background:color-mix(in srgb,var(--primary-color) 9%,var(--monitor-card))}.provider-rail-item.selected::before{content:"";position:absolute;inset:0 auto 0 0;width:2px;background:var(--primary-color)}.provider-rail-select{min-width:0;min-height:78px!important;padding:11px 6px 11px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;color:var(--text)!important;text-align:left}.provider-rail-select:hover{border:0!important;background:transparent!important;color:var(--text)!important}.provider-rail-select:focus-visible{outline:2px solid var(--info);outline-offset:-3px}.provider-rail-primary{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:9px}.provider-rail-name{overflow:hidden;font-weight:650;text-overflow:ellipsis;white-space:nowrap}.provider-rail-balance{max-width:96px;overflow:hidden;font:650 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;text-overflow:ellipsis;white-space:nowrap}.provider-rail-url{display:block;margin-top:3px;overflow:hidden;color:var(--muted)!important;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;text-overflow:ellipsis;white-space:nowrap}.provider-rail-updated{display:block;margin-top:5px;color:var(--text-tertiary)!important;font-size:11px;white-space:nowrap}.provider-rail-refresh{align-self:center;width:28px;height:28px;min-height:28px!important;margin:0 8px 0 0!important;padding:0!important;border:0!important;border-radius:6px!important;background:transparent!important;color:var(--muted)!important;font-size:0!important}.provider-rail-refresh::before{content:"↻";font:500 17px/1 sans-serif}.provider-rail-refresh:hover{border:0!important;background:color-mix(in srgb,var(--primary-color) 10%,transparent)!important;color:var(--primary-color)!important}.provider-mobile-select{display:none}.provider-detail{min-width:0;overflow:hidden;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card);box-shadow:var(--monitor-shadow)}.provider-detail-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,250px);gap:30px;align-items:center;padding:24px 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section-accent)}.provider-detail-title{margin:0;font-size:22px;line-height:1.2;font-weight:700;overflow-wrap:anywhere}.provider-detail-subtitle{display:flex;gap:8px 12px;flex-wrap:wrap;margin-top:7px;color:var(--muted);font-size:12px}.provider-detail-meta{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:13px;color:var(--text-secondary);font-size:12px}.provider-detail-balance{min-width:0;padding-left:26px;border-left:1px solid var(--monitor-border-strong);text-align:right}.provider-detail-balance-label{display:block;margin-bottom:4px;color:var(--muted)!important;font-size:11px}.provider-detail-balance .balance{display:block;overflow-wrap:anywhere;font:700 28px/1.15 ui-monospace,SFMono-Regular,Consolas,monospace}.provider-detail-balance .balance.error{font-size:14px;line-height:1.45}.provider-detail-status-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px}.provider-detail-updated{color:var(--muted)!important;font-size:11px}.detail-view-tabs{display:flex;gap:24px;padding:0 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section)}.detail-view-tab{height:44px;min-height:44px!important;padding:0 1px!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;background:transparent!important;color:var(--muted)!important;font-weight:650}.detail-view-tab:hover{border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important}.detail-view-tab[aria-selected=true]{border-bottom-color:var(--primary-color)!important;background:transparent!important;color:var(--text)!important}.detail-view-tab:focus-visible{outline:2px solid var(--info);outline-offset:2px}.provider-detail-content{min-width:0;overflow:visible;background:var(--monitor-card)}.provider-retry{padding:10px 22px;border-bottom:1px solid var(--monitor-border-strong);background:color-mix(in srgb,var(--info) 6%,var(--monitor-card));color:var(--text-secondary);font-size:12px}.base-url{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}.balance{font-variant-numeric:tabular-nums;font-weight:700}.balance.ok{color:var(--success)!important}.balance.error{color:var(--danger)!important}.balance.unknown{color:var(--muted)!important}
+    .monitor-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section-accent)}.summary-cell{min-width:0;padding:15px 18px;border-right:1px solid var(--monitor-border);border-bottom:1px solid var(--monitor-border);background:transparent}.summary-cell:nth-child(4n){border-right:0}.summary-cell:nth-last-child(-n+4){border-bottom:0}.summary-label{display:block;color:var(--muted)!important;font-size:11px;margin-bottom:4px}.summary-value{display:block;overflow-wrap:anywhere;font:500 13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}.detail-section{margin:0;padding:19px 24px 21px;border-top:1px solid var(--monitor-border-strong);border-bottom:0;background:var(--monitor-card)}.monitor-summary+.detail-section{border-top:0}.detail-section>h4{display:flex;align-items:center;justify-content:space-between;margin:-19px -24px 16px;padding:13px 24px 11px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section);font-size:13px}.detail-query-meta{display:flex;flex-wrap:wrap;gap:7px;margin:-1px 0 12px}.detail-query-item{display:inline-flex;align-items:center;gap:5px;min-height:25px;padding:2px 8px;border:1px solid var(--monitor-border);border-radius:4px;background:var(--monitor-head);font-size:11px}.detail-query-label{color:var(--muted)!important}.detail-query-value{color:var(--text)!important;font-weight:650;font-variant-numeric:tabular-nums}.definition-grid{display:flex;flex-wrap:wrap;gap:1px;border:1px solid var(--monitor-border-strong);border-radius:6px;overflow:hidden;background:var(--monitor-border)}.definition-item{min-width:min(180px,100%);flex:1 1 180px;padding:13px 14px;background:var(--monitor-card)}.definition-label{display:block;color:var(--muted)!important;font-size:11px;margin-bottom:3px}.definition-value{display:block;overflow-wrap:anywhere;font:500 13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}.billing-section .definition-value{font-size:14px;font-weight:650}
+    .table-wrap{overflow:auto;background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:6px}table{width:100%;border-collapse:collapse;min-width:760px}th,td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--monitor-border);vertical-align:middle}th{height:38px;border-bottom-color:var(--monitor-border-strong);background:var(--monitor-head);color:var(--text-secondary);font-size:12px;font-weight:650;position:sticky;top:0;z-index:1}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--monitor-head-hover)}
+    .detail-section .table-wrap{box-shadow:none}.dynamic-table{font-size:12px}.dynamic-table th,.dynamic-table td{white-space:nowrap}.dynamic-table td{font-variant-numeric:tabular-nums}.dynamic-table td.long-value{white-space:normal;min-width:180px;overflow-wrap:anywhere}.key-hint{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text-secondary)}
+    .status-pill{display:inline-flex;align-items:center;min-height:22px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)!important;font-size:11px}.status-pill.ok{color:var(--success)!important;border-color:color-mix(in srgb,var(--success) 38%,var(--line))}.status-pill.error{color:var(--danger)!important;border-color:color-mix(in srgb,var(--danger) 38%,var(--line))}
+    .error-panel{padding:12px;border-left:3px solid var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--surface));color:var(--danger)}.raw-json{max-height:300px;overflow:auto;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg-tertiary);color:var(--text-secondary);font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+    .config-table{min-width:1040px}.select-cell{width:62px;text-align:center}.select-cell input{vertical-align:middle}.provider-name{font-weight:650;max-width:230px;overflow-wrap:anywhere}.type-tag{display:block;margin-top:3px;color:var(--muted);font-size:11px}.proxy-cell{min-width:250px}.proxy-input-row{display:grid;grid-template-columns:minmax(150px,1fr) auto auto;gap:6px}.proxy-input-row input{height:32px;font-size:12px}.monitor-state{white-space:nowrap}.time{white-space:nowrap;color:var(--muted);font-size:12px}
+    .empty{padding:42px 18px;text-align:center;color:var(--muted);background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:6px}.history-panel{padding:20px 24px 24px;background:var(--monitor-card)}.history-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:-20px -24px 16px;padding:14px 24px 12px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section)}.history-panel-head h3{margin:0 0 3px}.history-panel .table-wrap{max-height:350px}.history-row.selected{background:color-mix(in srgb,var(--info) 7%,var(--monitor-card))}.history-detail{margin-top:16px;background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:6px;overflow:hidden}.history-detail>.section-head{padding:13px 16px;margin:0;border-bottom:1px solid var(--monitor-border)}.history-message{padding:52px 18px;text-align:center;color:var(--muted)}.history-retry{margin-top:12px}
+    .cleanup-panel{padding:22px 24px 26px;background:var(--monitor-card)}.cleanup-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:-22px -24px 20px;padding:16px 24px 14px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section)}.cleanup-panel-head h3{margin:0 0 4px}.cleanup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.cleanup-block{min-width:0;padding:16px;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-section-raised)}.cleanup-block h4{margin:0 0 13px;color:var(--text);font-size:13px}.cleanup-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cleanup-field label{color:var(--text-secondary);font-size:12px}.cleanup-provider-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:190px;overflow:auto;margin-top:10px;padding-right:4px}.cleanup-provider-option{display:flex;align-items:center;gap:8px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-provider-option span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cleanup-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px}.cleanup-note{margin:12px 0 0;color:var(--muted);font-size:12px}.cleanup-empty{padding:18px 0;color:var(--muted);font-size:12px}
+    .provider-rail-item.selected{background:color-mix(in srgb,var(--primary-color) 7%,var(--monitor-card))}.provider-rail-refresh:hover{background:color-mix(in srgb,var(--primary-color) 8%,transparent)!important}.provider-retry{background:color-mix(in srgb,var(--info) 5%,var(--monitor-card))}.history-row.selected{background:color-mix(in srgb,var(--info) 5%,var(--monitor-card))}
+    .footer{margin-top:18px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.toast{position:fixed;right:18px;bottom:18px;z-index:10;max-width:min(420px,calc(100vw - 36px));background:var(--floating-surface);color:var(--text-primary);border:1px solid var(--border-color);border-radius:8px;padding:11px 14px;box-shadow:var(--floating-shadow)}.toast.error{border-color:var(--error-color);color:var(--error-color)}
+    ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--border-primary);border:2px solid transparent;border-radius:9999px;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:var(--border-hover);background-clip:padding-box}::-webkit-scrollbar-button{display:none}
+    @media(max-width:1100px){.login-shell{grid-template-columns:1fr}.login-intro{min-height:0;padding:34px 38px}.login-intro h1{max-width:14ch}.login-note{margin-top:22px}.login-panel{padding:34px 38px}.settings-grid{grid-template-columns:2fr 1fr 1fr}.settings-grid .auto-field,.settings-grid .settings-actions{grid-column:auto}.monitor-workspace{grid-template-columns:minmax(240px,270px) minmax(0,1fr);gap:14px}}
+    @media(max-width:900px){.monitor-workspace{display:block;min-height:0;height:auto;max-height:none}.provider-rail{display:none}.provider-mobile-select{display:block;margin-bottom:12px;padding:14px 16px;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card)}.provider-mobile-select label{font-size:12px}.provider-mobile-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.provider-detail{display:block;overflow:hidden}.provider-detail-content{overflow:visible}.provider-detail-head{padding:20px}.detail-view-tabs{padding:0 20px}.history-panel,.cleanup-panel{padding:20px}.history-panel-head,.cleanup-panel-head{margin:-20px -20px 16px;padding:14px 20px 12px}}
+    @media(max-width:720px){.topbar{padding:0 14px}.brand{font-size:16px}.top-actions{gap:4px}.top-actions .version{display:none}main{padding:16px 14px 32px}.band{margin:0 0 18px;padding:14px;border-radius:8px}.tabs{display:flex;width:100%;gap:20px;margin-bottom:20px}.tab-button{min-width:0;flex:1}.toolbar,.section-head{align-items:flex-start;flex-direction:column}.monitor-toolbar{gap:12px}.monitor-actions{width:100%;justify-content:space-between}.monitor-actions .statusline{min-width:0;padding-right:10px}.settings-grid{grid-template-columns:1fr 1fr}.settings-grid>div:first-child,.settings-grid .auto-field,.settings-grid .settings-actions{grid-column:1/-1}.query-settings{padding:13px}.query-groups,.query-grid,.cleanup-grid,.cleanup-fields,.cleanup-provider-list{grid-template-columns:1fr}.settings-actions .btn{flex:1}.provider-detail-head{grid-template-columns:1fr;gap:18px}.provider-detail-balance{padding:16px 0 0;border-top:1px solid var(--monitor-border-strong);border-left:0;text-align:left}.provider-detail-status-row{justify-content:flex-start}.provider-detail-meta{display:grid;gap:5px}.detail-view-tabs{gap:20px}.monitor-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-cell:nth-child(4n){border-right:1px solid var(--monitor-border)}.summary-cell:nth-child(2n){border-right:0}.summary-cell:nth-last-child(-n+4){border-bottom:1px solid var(--monitor-border)}.summary-cell:nth-last-child(-n+2){border-bottom:0}.detail-section{padding:16px}.detail-section>h4{margin:-16px -16px 14px;padding:12px 16px 10px}.definition-item{min-width:100%;flex-basis:100%}.proxy-wrap{grid-template-columns:1fr}.proxy-wrap .btn{width:100%}.login{padding:18px}.login-intro{padding:30px 26px 24px}.login-intro h1{font-size:42px}.login-panel{padding:28px 26px}.login-shell{border-radius:8px}}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+    .detail-view-tabs>.detail-view-tab:hover:not(:disabled),.detail-view-tabs>.detail-view-tab:active:not(:disabled){border-color:transparent!important;border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab[aria-selected=true],.detail-view-tabs>.detail-view-tab[aria-selected=true]:hover:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:active:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:focus-visible{border-color:transparent!important;border-bottom-color:var(--tab-active-border)!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab:focus-visible{outline:2px solid var(--info)!important;outline-offset:2px}
+    .cleanup-provider-group{margin:14px 0}.cleanup-provider-heading{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-provider-group>.cleanup-provider-option{margin-bottom:10px}.cleanup-mode-group{min-width:0;margin:14px 0;padding:0;border:0}.cleanup-mode-group legend{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.cleanup-mode-option{display:flex;align-items:center;gap:7px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-mode-option:has(input:checked){border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 7%,var(--monitor-card))}
+    @media(max-width:720px){.cleanup-mode-options{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <section id="bootView" class="boot-screen" aria-live="polite">
+    <div class="boot-card"><div class="boot-mark" aria-hidden="true"></div><p class="boot-label" data-i18n="boot.checking">正在检查访问状态</p><p class="boot-subtitle" data-i18n="boot.subtitle">安全连接到管理中心</p></div>
+  </section>
+  <section id="loginView" class="login hidden">
+    <div class="login-shell">
+      <div class="login-intro">
+        <div><div class="login-eyebrow" data-i18n="login.eyebrow">Sub2API management center</div><h1 data-i18n="title">Sub2API 额度监控</h1><p data-i18n="login.description">集中查看余额、额度、用量和计费信息，所有凭据只保留在当前浏览器中。</p></div>
+        <div class="login-note" data-i18n="login.secureNote">管理 Key 仅用于访问 CPA 管理接口</div>
+      </div>
+      <form id="loginForm" class="login-panel" autocomplete="off">
+        <h2 data-i18n="login.signIn">输入管理 Key</h2>
+        <p data-i18n="login.prompt">请输入 Management Key</p>
+        <label for="managementKey">Management Key</label>
+        <input id="managementKey" type="password" required autocomplete="off" spellcheck="false">
+        <div class="remember-row"><input id="rememberKey" type="checkbox" checked><label for="rememberKey" data-i18n="login.remember">记住 Management Key</label></div>
+        <div id="rememberExpiryField" class="remember-expiry">
+          <label for="rememberExpiry" data-i18n="login.retention">保存期限</label>
+          <select id="rememberExpiry">
+            <option value="3" data-i18n="login.days3">3 天</option>
+            <option value="7" data-i18n="login.days7" selected>7 天</option>
+            <option value="30" data-i18n="login.days30">30 天</option>
+            <option value="90" data-i18n="login.days90">90 天</option>
+            <option value="never" data-i18n="login.never">永不过期</option>
+          </select>
+        </div>
+        <button id="loginButton" class="btn btn-primary" type="submit" data-i18n="login.enter">进入</button>
+        <div id="loginMessage" class="message" role="alert"></div>
+      </form>
+    </div>
+  </section>
+
+  <section id="appView" class="app hidden">
+    <header class="topbar">
+      <div class="brand" data-i18n="title">Sub2API 额度监控</div>
+      <div class="top-actions"><span id="version" class="version"></span><button id="logoutButton" class="btn" type="button" data-i18n="login.logout">退出并忘记 Key</button></div>
+    </header>
+    <main>
+      <div class="tabs" role="tablist" aria-label="Sub2API 页面" data-i18n-aria="tabs.label">
+        <button id="monitorTab" class="tab-button" type="button" role="tab" aria-selected="true" aria-controls="monitorPage" data-tab="monitor" data-i18n="monitor.title">额度监控</button>
+        <button id="configTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="configPage" data-tab="config" data-i18n="config.title">供应商配置</button>
+        <button id="cleanupTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="cleanupPage" data-tab="cleanup" data-i18n="monitor.dataConfig">数据配置</button>
+      </div>
+
+      <section id="monitorPage" class="tab-page" role="tabpanel" aria-labelledby="monitorTab">
+        <div class="toolbar monitor-toolbar">
+          <div class="monitor-heading"><h2 data-i18n="monitor.title">额度监控</h2><div id="monitorSummary" class="muted small"></div></div>
+          <div class="monitor-actions">
+            <div id="batchStatus" class="statusline" role="status" aria-live="polite"><span class="dot"></span><span data-i18n="batch.idle">空闲</span></div>
+            <button id="refreshAll" class="btn btn-primary" type="button" data-i18n="monitor.refreshAll">刷新全部</button>
+          </div>
+        </div>
+        <div id="monitorWorkspace" class="monitor-workspace">
+          <aside class="provider-rail" aria-label="供应商选择" data-i18n-aria="monitor.providerList">
+            <div class="provider-rail-head"><span data-i18n="monitor.providers">供应商</span><span id="providerRailCount" class="provider-rail-count" aria-live="polite"></span></div>
+            <div class="provider-rail-search"><label class="sr-only" for="providerFilter" data-i18n="monitor.filterProviders">筛选供应商</label><input id="providerFilter" class="provider-filter" type="search" autocomplete="off" spellcheck="false" placeholder="筛选供应商" data-i18n-placeholder="monitor.filterProviders"></div>
+            <div id="providerRailList" class="provider-rail-list"></div>
+          </aside>
+          <div class="provider-mobile-select">
+            <label for="providerSelect" data-i18n="monitor.selectProvider">选择供应商</label>
+            <div class="provider-mobile-controls"><select id="providerSelect"></select><button id="providerMobileRefresh" class="btn" type="button" data-i18n="common.refresh">刷新</button></div>
+          </div>
+          <section id="providerDetail" class="provider-detail" aria-label="供应商详情" data-i18n-aria="monitor.providerDetail"></section>
+        </div>
+        <div id="monitorEmpty" class="empty hidden" data-i18n="monitor.empty">尚未选择需要监控的 Sub2API 供应商</div>
+      </section>
+
+      <section id="configPage" class="tab-page hidden" role="tabpanel" aria-labelledby="configTab">
+        <section class="band">
+          <div class="section-head"><h2 data-i18n="settings.title">刷新设置</h2><span id="settingsUpdated" class="muted small"></span></div>
+          <div class="settings-grid">
+            <div>
+              <label for="globalProxy" data-i18n="settings.globalProxy">全局代理</label>
+              <div class="proxy-wrap"><input id="globalProxy" type="password" autocomplete="off" placeholder="直连" data-i18n-placeholder="settings.direct"><button id="clearGlobalProxy" class="btn btn-danger" type="button" data-i18n="settings.clearProxy">清除代理</button></div>
+            </div>
+            <div><label for="concurrency" data-i18n="settings.concurrency">并发数</label><input id="concurrency" type="number" min="1" max="32"></div>
+            <div><label for="timeoutSeconds" data-i18n="settings.timeoutSeconds">超时（秒）</label><input id="timeoutSeconds" type="number" min="1" max="300"></div>
+            <div><label for="retryCount" data-i18n="settings.retryCount">重试次数</label><input id="retryCount" type="number" min="0" max="5"></div>
+            <div id="intervalField"><label for="intervalMinutes" data-i18n="settings.intervalMinutes">周期（分钟）</label><input id="intervalMinutes" type="number" min="1" max="10080"></div>
+            <div class="auto-field"><div class="toggle-row"><input id="autoRefresh" type="checkbox"><label for="autoRefresh" data-i18n="settings.autoRefresh">自动刷新</label></div></div>
+            <div class="settings-actions"><button id="saveSettings" class="btn btn-primary" type="button" data-i18n="settings.save">保存设置</button></div>
+          </div>
+          <div class="query-settings">
+            <h3 data-i18n="settings.queryTitle">用量查询范围</h3>
+            <div class="query-groups">
+              <fieldset class="query-group">
+                <legend data-i18n="section.dailyUsage">每日用量</legend>
+                <div class="query-grid">
+                  <div><label for="usageDays" data-i18n="settings.usageDays">每日明细天数</label><input id="usageDays" type="number" min="1" max="90" required></div>
+                  <div><label for="usageTimezone" data-i18n="settings.usageTimezone">每日统计时区</label><input id="usageTimezone" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="服务器默认，例如 Asia/Shanghai" data-i18n-placeholder="settings.usageTimezonePlaceholder"></div>
+                </div>
+              </fieldset>
+              <fieldset class="query-group">
+                <legend data-i18n="section.modelStats">模型统计</legend>
+                <div class="query-grid">
+                  <div><label for="usageStartDate" data-i18n="settings.usageStartDate">模型统计开始日期</label><input id="usageStartDate" type="text" inputmode="numeric" maxlength="10" autocomplete="off" spellcheck="false" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD"></div>
+                  <div><label for="usageEndDate" data-i18n="settings.usageEndDate">模型统计结束日期</label><input id="usageEndDate" type="text" inputmode="numeric" maxlength="10" autocomplete="off" spellcheck="false" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD"></div>
+                </div>
+              </fieldset>
+            </div>
+            <p class="query-hint muted small" data-i18n="settings.usageScopeHint">天数和时区只影响每日明细；开始和结束日期只影响模型统计，结束日期包含当天。余额、额度及今日/累计摘要不受影响。</p>
+          </div>
+        </section>
+
+        <div class="toolbar">
+          <div><h2 data-i18n="config.title">供应商配置</h2><div id="sourceSummary" class="muted small"></div></div>
+          <div class="toolbar-actions"><button id="reloadProviders" class="btn" type="button" data-i18n="config.reload">重新读取 CPA</button></div>
+        </div>
+        <div class="table-wrap">
+          <table class="config-table">
+            <thead><tr><th class="select-cell" data-i18n="table.monitor">监控</th><th data-i18n="table.provider">供应商</th><th data-i18n="table.baseURL">Base URL</th><th data-i18n="table.key">Key</th><th data-i18n="table.dedicatedProxy">专属代理</th><th data-i18n="table.status">状态</th></tr></thead>
+            <tbody id="configRows"></tbody>
+          </table>
+          <div id="configEmpty" class="empty hidden" data-i18n="config.empty">未读取到同时包含 Base URL 和 API Key 的静态供应商</div>
+        </div>
+      </section>
+
+      <section id="cleanupPage" class="tab-page hidden" role="tabpanel" aria-labelledby="cleanupTab">
+        <div class="toolbar">
+          <div><h2 data-i18n="monitor.dataConfig">数据配置</h2><div class="muted small" data-i18n="cleanup.description">按供应商和时间范围管理已保存的额度探测历史。</div></div>
+        </div>
+        <div id="cleanupPageContent"></div>
+      </section>
+      <div id="dataDir" class="footer"></div>
+    </main>
+  </section>
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script id="translations" type="application/json">
+  {
+    "zh-CN": {
+      "title": "Sub2API 额度监控",
+      "boot.checking": "正在检查访问状态",
+      "boot.subtitle": "安全连接到管理中心",
+      "login.prompt": "请输入 Management Key",
+      "login.eyebrow": "Sub2API management center",
+      "login.description": "集中查看余额、额度、用量和计费信息，所有凭据只保留在当前浏览器中。",
+      "login.secureNote": "管理 Key 仅用于访问 CPA 管理接口",
+      "login.signIn": "输入管理 Key",
+      "login.remember": "记住 Management Key",
+      "login.retention": "保存期限",
+      "login.days3": "3 天",
+      "login.days7": "7 天",
+      "login.days30": "30 天",
+      "login.days90": "90 天",
+      "login.never": "永不过期",
+      "login.enter": "进入",
+      "login.logout": "退出并忘记 Key",
+      "tabs.label": "Sub2API 页面",
+      "monitor.title": "额度监控",
+      "config.title": "供应商配置",
+      "monitor.refreshAll": "刷新全部",
+      "monitor.providers": "供应商",
+      "monitor.providerList": "供应商选择",
+      "monitor.selectProvider": "选择供应商",
+      "monitor.filterProviders": "筛选供应商",
+      "monitor.noMatches": "没有匹配的供应商",
+      "monitor.providerDetail": "供应商详情",
+      "monitor.current": "当前情况",
+      "monitor.dataConfig": "数据配置",
+      "monitor.refreshProvider": "刷新 {name}",
+      "batch.idle": "空闲",
+      "monitor.empty": "尚未选择需要监控的 Sub2API 供应商",
+      "history.title": "探测历史",
+      "history.limit": "最多显示最近 100 条记录",
+      "history.loading": "正在加载历史记录",
+      "history.empty": "暂无探测历史",
+      "cleanup.title": "数据清理",
+      "cleanup.description": "按供应商和时间范围管理已保存的额度探测历史。",
+      "cleanup.manualTitle": "手动清理",
+      "cleanup.manualDescription": "选择供应商和清理方式；“全部数据”会删除所选供应商的所有探测历史。",
+      "cleanup.rangeMode": "清理方式",
+      "cleanup.modeAll": "全部数据",
+      "cleanup.modeDays": "保留天数",
+      "cleanup.modeDate": "截止日期",
+      "cleanup.autoTitle": "自动清理",
+      "cleanup.providers": "清理供应商",
+      "cleanup.allProviders": "全部供应商",
+      "cleanup.days": "清理 {days} 天前的数据",
+      "cleanup.daysLabel": "保留天数",
+      "cleanup.beforeDate": "删除此日期之前的数据",
+      "cleanup.beforeDateLabel": "截止日期",
+      "cleanup.cleanupNow": "立即清理",
+      "cleanup.autoEnabled": "启用每日自动清理",
+      "cleanup.hour": "每天几点执行",
+      "cleanup.timezone": "执行时区",
+      "cleanup.timezonePlaceholder": "服务器默认，例如 Asia/Shanghai",
+      "cleanup.autoDays": "自动删除多少天前的数据",
+      "cleanup.save": "保存自动清理",
+      "cleanup.note": "清理只影响额度探测历史；删除最新记录后，余额区会在下次刷新前显示为未刷新。供应商配置和 CPA 数据不受影响。",
+      "cleanup.noProviders": "当前没有可清理的供应商",
+      "cleanup.chooseProvider": "请至少选择一个供应商",
+      "cleanup.saved": "自动清理设置已保存",
+      "cleanup.completed": "已清理 {count} 条探测记录",
+      "error.cleanupDays": "清理天数必须是 1 到 3650 之间的整数",
+      "error.cleanupHour": "执行时间必须是 0 到 23 之间的整数",
+      "error.cleanupDateFormat": "截止日期必须使用 YYYY-MM-DD 格式",
+      "error.cleanupTimezone": "请输入有效的 IANA 时区，例如 Asia/Shanghai",
+      "confirm.cleanupHistory": "确认清理所选供应商的探测历史吗？此操作不可撤销。",
+      "table.time": "时间",
+      "table.result": "结果",
+      "table.mode": "模式",
+      "table.plan": "套餐",
+      "table.remaining": "剩余额度",
+      "table.status": "状态",
+      "table.details": "详情",
+      "settings.title": "刷新设置",
+      "settings.globalProxy": "全局代理",
+      "settings.direct": "直连",
+      "settings.clearProxy": "清除代理",
+      "settings.concurrency": "并发数",
+      "settings.timeoutSeconds": "超时（秒）",
+      "settings.retryCount": "重试次数",
+      "error.retryCount": "重试次数必须是 0 到 5 之间的整数",
+      "settings.intervalMinutes": "周期（分钟）",
+      "settings.autoRefresh": "自动刷新",
+      "settings.save": "保存设置",
+      "settings.queryTitle": "用量查询范围",
+      "settings.usageDays": "每日明细天数",
+      "settings.usageStartDate": "模型统计开始日期",
+      "settings.usageEndDate": "模型统计结束日期",
+      "settings.usageTimezone": "每日统计时区",
+      "settings.usageTimezonePlaceholder": "服务器默认，例如 Asia/Shanghai",
+      "settings.usageScopeHint": "天数和时区只影响每日明细；开始和结束日期只影响模型统计，结束日期包含当天。余额、额度及今日/累计摘要不受影响。",
+      "error.usageDays": "每日明细天数必须是 1 到 90 之间的整数",
+      "error.usageDateFormat": "模型统计日期必须使用 YYYY-MM-DD 格式",
+      "error.usageDateRange": "模型统计开始日期不能晚于结束日期",
+      "error.usageTimezone": "请输入有效的 IANA 时区，例如 Asia/Shanghai",
+      "usageQuery.serverDefault": "Sub2API 服务器默认",
+      "section.billing": "Token 计费倍率",
+      "billing.effectiveRate": "当前最终倍率",
+      "billing.groupRate": "组倍率",
+      "billing.userRate": "用户专属倍率",
+      "billing.resolvedRate": "基础解析倍率",
+      "billing.scope": "计费范围",
+      "billing.scopeToken": "Token",
+      "billing.peakStatus": "峰值计费",
+      "billing.enabled": "已启用",
+      "billing.disabled": "未启用",
+      "billing.peakWindow": "峰值窗口",
+      "billing.peakRate": "峰值倍率",
+      "billing.appliedPeakRate": "当前应用的峰值倍率",
+      "billing.timezone": "峰值计费时区",
+      "billing.observedAt": "上游观测时间",
+      "billing.unavailable": "计费倍率暂不可用",
+      "billing.error.notSupported": "当前 Sub2API 版本或运行模式不支持计费倍率接口",
+      "billing.error.forbidden": "当前 API Key 未分配计费组或无权查看计费倍率",
+      "billing.error.unauthorized": "计费倍率接口未接受当前 API Key",
+      "billing.error.timeout": "计费倍率请求超时",
+      "billing.error.canceled": "计费倍率请求已取消",
+      "billing.error.http": "计费倍率接口返回 HTTP {status}",
+      "config.reload": "重新读取 CPA",
+      "table.monitor": "监控",
+      "table.provider": "供应商",
+      "table.baseURL": "Base URL",
+      "table.key": "Key",
+      "table.dedicatedProxy": "专属代理",
+      "config.empty": "未读取到同时包含 Base URL 和 API Key 的静态供应商",
+      "source.openaiCompatibility": "OpenAI 兼容",
+      "source.vertexCompatibility": "Vertex 兼容",
+      "field.window": "窗口",
+      "field.limit": "上限",
+      "field.used": "已用",
+      "field.remaining": "剩余",
+      "field.unit": "单位",
+      "field.windowStart": "窗口开始",
+      "field.resetAt": "重置时间",
+      "field.dailyUsage": "日用量",
+      "field.dailyLimit": "日上限",
+      "field.weeklyUsage": "周用量",
+      "field.weeklyLimit": "周上限",
+      "field.monthlyUsage": "月用量",
+      "field.monthlyLimit": "月上限",
+      "field.weeklyWindowStart": "周窗口开始",
+      "field.expiresAt": "到期时间",
+      "field.date": "日期",
+      "field.model": "模型",
+      "field.requests": "请求数",
+      "field.inputTokens": "输入 Token",
+      "field.outputTokens": "输出 Token",
+      "field.cacheCreationTokens": "缓存创建 Token",
+      "field.cacheReadTokens": "缓存读取 Token",
+      "field.cacheWriteTokens": "缓存写入 Token",
+      "field.totalTokens": "总 Token",
+      "field.cost": "标准费用",
+      "field.actualCost": "实际费用",
+      "field.accountCost": "账户费用",
+      "field.averageDuration": "平均耗时",
+      "field.rpm": "RPM",
+      "field.tpm": "TPM",
+      "field.range": "范围",
+      "common.unlimited": "不限额",
+      "common.yes": "是",
+      "common.no": "否",
+      "common.refresh": "刷新",
+      "common.success": "成功",
+      "common.failure": "失败",
+      "common.view": "查看",
+      "common.noDetails": "暂无明细",
+      "common.itemCount": "{count} 条",
+      "error.rememberedExpiredPrompt": "已保存的 Management Key 已过期，请重新输入",
+      "error.rememberedExpired": "已保存的 Management Key 已过期",
+      "error.invalidManagementKey": "Management Key 无效或无权限",
+      "error.requestFailed": "请求失败（HTTP {status}）",
+      "error.enterManagementKey": "请输入 Management Key",
+      "message.loggedOut": "已退出并清除当前浏览器记住的 Key",
+      "source.summary": "读取 {count} 项",
+      "source.failed": "，{count} 类接口不可用",
+      "provider.defaultOpenAI": "OpenAI 兼容 {index}",
+      "provider.defaultName": "{source} {index}",
+      "footer.dataDir": "持久化目录：{path}",
+      "settings.configured": "已配置：{hint}",
+      "settings.updatedAt": "更新于 {time}",
+      "config.monitorAria": "监控 {name}",
+      "config.missingCPA": " · CPA 中未发现",
+      "config.inheritProxy": "继承全局代理",
+      "config.saveProxy": "保存代理",
+      "config.clearDedicatedProxy": "清除专属代理",
+      "config.monitored": "已纳入监控",
+      "config.unmonitored": "未监控",
+      "config.dedicatedProxy": "专属代理 {hint}",
+      "monitor.summary": "{count} 个供应商已纳入监控",
+      "monitor.updated": "更新：{time}",
+      "monitor.neverRefreshed": "尚未刷新",
+      "monitor.noData": "暂无探测数据",
+      "error.probeFailed": "探测失败",
+      "summary.mode": "模式",
+      "summary.keyValid": "Key 有效",
+      "summary.status": "状态",
+      "summary.plan": "套餐",
+      "summary.remaining": "剩余额度",
+      "summary.walletBalance": "钱包余额",
+      "summary.unit": "单位",
+      "summary.expiresAt": "到期时间",
+      "summary.daysLeft": "剩余天数",
+      "section.totalQuota": "总额度",
+      "section.rateLimits": "速率限制",
+      "section.subscriptionQuota": "订阅额度",
+      "section.dailyUsage": "每日用量",
+      "section.modelStats": "模型统计",
+      "section.otherFields": "其他返回字段",
+      "usage.today": "今日",
+      "usage.total": "累计",
+      "section.requestUsage": "请求与 Token 用量",
+      "section.performance": "吞吐与耗时",
+      "section.otherMetrics": "其他用量指标",
+      "mode.quotaLimited": "Key 额度限制",
+      "mode.unrestricted": "订阅或钱包",
+      "mode.legacy": "兼容响应",
+      "balance.notRefreshed": "未刷新",
+      "balance.ruleBased": "额度由限速或订阅规则决定",
+      "batch.refreshing": "刷新中 {completed}/{total}，成功 {succeeded}，失败 {failed}，重试 {retries} 次",
+      "batch.retrying": "第 {retry}/{max} 次重试",
+      "batch.lastRefresh": "上次刷新：成功 {succeeded}，失败 {failed} · {time}",
+      "message.settingsSaved": "刷新设置已保存",
+      "message.globalProxyCleared": "全局代理已清除",
+      "confirm.removeProvider": "移出“{name}”将删除该供应商的已保存探测历史，确定继续？",
+      "message.providerAdded": "{name} 已纳入监控",
+      "message.providerRemoved": "{name} 已移出监控",
+      "error.enterDedicatedProxy": "请输入专属代理地址；如需删除请使用“清除专属代理”",
+      "message.dedicatedProxySaved": "{name} 的专属代理已保存",
+      "message.dedicatedProxyCleared": "{name} 的专属代理已清除",
+      "message.refreshStarted": "刷新任务已启动",
+      "message.reloadedCPA": "已重新读取 CPA 供应商",
+      "history.providerTitle": "{name} · 探测历史",
+      "error.managementKeyExpired": "Management Key 已失效，请重新输入",
+      "error.stateUpdate": "状态更新失败",
+      "error.operation": "操作失败",
+      "error.managementKeyGeneric": "Management Key 无效",
+      "error.rememberedInvalid": "旧版或无效的已保存 Key 已清除，请重新输入",
+      "error.rememberedKeyInvalid": "已记住的 Key 无效，请重新输入",
+      "error.autoLogin": "自动登录失败"
+    },
+    "zh-TW": {
+      "title": "Sub2API 額度監控",
+      "boot.checking": "正在檢查存取狀態",
+      "boot.subtitle": "安全連線到管理中心",
+      "login.prompt": "請輸入 Management Key",
+      "login.eyebrow": "Sub2API management center",
+      "login.description": "集中查看餘額、額度、用量與計費資訊，所有憑據只保留在目前瀏覽器中。",
+      "login.secureNote": "管理 Key 僅用於存取 CPA 管理介面",
+      "login.signIn": "輸入管理 Key",
+      "login.remember": "記住 Management Key",
+      "login.retention": "儲存期限",
+      "login.days3": "3 天",
+      "login.days7": "7 天",
+      "login.days30": "30 天",
+      "login.days90": "90 天",
+      "login.never": "永不過期",
+      "login.enter": "進入",
+      "login.logout": "登出並忘記 Key",
+      "tabs.label": "Sub2API 頁面",
+      "monitor.title": "額度監控",
+      "config.title": "供應商設定",
+      "monitor.refreshAll": "全部重新整理",
+      "monitor.providers": "供應商",
+      "monitor.providerList": "供應商選擇",
+      "monitor.selectProvider": "選擇供應商",
+      "monitor.filterProviders": "篩選供應商",
+      "monitor.noMatches": "沒有符合的供應商",
+      "monitor.providerDetail": "供應商詳情",
+      "monitor.current": "目前情況",
+      "monitor.dataConfig": "資料設定",
+      "monitor.refreshProvider": "重新整理 {name}",
+      "batch.idle": "閒置",
+      "monitor.empty": "尚未選擇需要監控的 Sub2API 供應商",
+      "history.title": "探測歷史",
+      "history.limit": "最多顯示最近 100 筆記錄",
+      "history.loading": "正在載入歷史記錄",
+      "history.empty": "暫無探測歷史",
+      "cleanup.title": "資料清理",
+      "cleanup.description": "按供應商和時間範圍管理已儲存的額度探測歷史。",
+      "cleanup.manualTitle": "手動清理",
+      "cleanup.manualDescription": "選擇供應商和清理方式；「全部資料」會刪除所選供應商的所有探測歷史。",
+      "cleanup.rangeMode": "清理方式",
+      "cleanup.modeAll": "全部資料",
+      "cleanup.modeDays": "保留天數",
+      "cleanup.modeDate": "截止日期",
+      "cleanup.autoTitle": "自動清理",
+      "cleanup.providers": "清理供應商",
+      "cleanup.allProviders": "全部供應商",
+      "cleanup.days": "清理 {days} 天前的資料",
+      "cleanup.daysLabel": "保留天數",
+      "cleanup.beforeDate": "刪除這個日期之前的資料",
+      "cleanup.beforeDateLabel": "截止日期",
+      "cleanup.cleanupNow": "立即清理",
+      "cleanup.autoEnabled": "啟用每日自動清理",
+      "cleanup.hour": "每天幾點執行",
+      "cleanup.timezone": "執行時區",
+      "cleanup.timezonePlaceholder": "伺服器預設，例如 Asia/Shanghai",
+      "cleanup.autoDays": "自動刪除多少天前的資料",
+      "cleanup.save": "儲存自動清理",
+      "cleanup.note": "清理只影響額度探測歷史；刪除最新記錄後，餘額區會在下次重新整理前顯示為未重新整理。供應商設定和 CPA 資料不受影響。",
+      "cleanup.noProviders": "目前沒有可清理的供應商",
+      "cleanup.chooseProvider": "請至少選擇一個供應商",
+      "cleanup.saved": "自動清理設定已儲存",
+      "cleanup.completed": "已清理 {count} 筆探測記錄",
+      "error.cleanupDays": "清理天數必須是 1 到 3650 之間的整數",
+      "error.cleanupHour": "執行時間必須是 0 到 23 之間的整數",
+      "error.cleanupDateFormat": "截止日期必須使用 YYYY-MM-DD 格式",
+      "error.cleanupTimezone": "請輸入有效的 IANA 時區，例如 Asia/Shanghai",
+      "confirm.cleanupHistory": "確認清理所選供應商的探測歷史嗎？此操作無法復原。",
+      "table.time": "時間",
+      "table.result": "結果",
+      "table.mode": "模式",
+      "table.plan": "方案",
+      "table.remaining": "剩餘額度",
+      "table.status": "狀態",
+      "table.details": "詳細資料",
+      "settings.title": "重新整理設定",
+      "settings.globalProxy": "全域代理",
+      "settings.direct": "直接連線",
+      "settings.clearProxy": "清除代理",
+      "settings.concurrency": "並行數",
+      "settings.timeoutSeconds": "逾時（秒）",
+      "settings.retryCount": "重試次數",
+      "error.retryCount": "重試次數必須是 0 到 5 之間的整數",
+      "settings.intervalMinutes": "週期（分鐘）",
+      "settings.autoRefresh": "自動重新整理",
+      "settings.save": "儲存設定",
+      "settings.queryTitle": "用量查詢範圍",
+      "settings.usageDays": "每日明細天數",
+      "settings.usageStartDate": "模型統計開始日期",
+      "settings.usageEndDate": "模型統計結束日期",
+      "settings.usageTimezone": "每日統計時區",
+      "settings.usageTimezonePlaceholder": "伺服器預設，例如 Asia/Shanghai",
+      "settings.usageScopeHint": "天數與時區只影響每日明細；開始與結束日期只影響模型統計，結束日期包含當天。餘額、額度及今日/累計摘要不受影響。",
+      "error.usageDays": "每日明細天數必須是 1 到 90 之間的整數",
+      "error.usageDateFormat": "模型統計日期必須使用 YYYY-MM-DD 格式",
+      "error.usageDateRange": "模型統計開始日期不能晚於結束日期",
+      "error.usageTimezone": "請輸入有效的 IANA 時區，例如 Asia/Shanghai",
+      "usageQuery.serverDefault": "Sub2API 伺服器預設",
+      "section.billing": "Token 計費倍率",
+      "billing.effectiveRate": "目前最終倍率",
+      "billing.groupRate": "群組倍率",
+      "billing.userRate": "使用者專屬倍率",
+      "billing.resolvedRate": "基礎解析倍率",
+      "billing.scope": "計費範圍",
+      "billing.scopeToken": "Token",
+      "billing.peakStatus": "尖峰計費",
+      "billing.enabled": "已啟用",
+      "billing.disabled": "未啟用",
+      "billing.peakWindow": "尖峰時段",
+      "billing.peakRate": "尖峰倍率",
+      "billing.appliedPeakRate": "目前套用的尖峰倍率",
+      "billing.timezone": "尖峰計費時區",
+      "billing.observedAt": "上游觀測時間",
+      "billing.unavailable": "計費倍率暫時無法使用",
+      "billing.error.notSupported": "目前 Sub2API 版本或執行模式不支援計費倍率介面",
+      "billing.error.forbidden": "目前 API Key 未分配計費群組或無權查看計費倍率",
+      "billing.error.unauthorized": "計費倍率介面未接受目前 API Key",
+      "billing.error.timeout": "計費倍率請求逾時",
+      "billing.error.canceled": "計費倍率請求已取消",
+      "billing.error.http": "計費倍率介面回傳 HTTP {status}",
+      "config.reload": "重新讀取 CPA",
+      "table.monitor": "監控",
+      "table.provider": "供應商",
+      "table.baseURL": "Base URL",
+      "table.key": "Key",
+      "table.dedicatedProxy": "專屬代理",
+      "config.empty": "未讀取到同時包含 Base URL 和 API Key 的靜態供應商",
+      "source.openaiCompatibility": "OpenAI 相容",
+      "source.vertexCompatibility": "Vertex 相容",
+      "field.window": "視窗",
+      "field.limit": "上限",
+      "field.used": "已用",
+      "field.remaining": "剩餘",
+      "field.unit": "單位",
+      "field.windowStart": "視窗開始",
+      "field.resetAt": "重設時間",
+      "field.dailyUsage": "每日用量",
+      "field.dailyLimit": "每日上限",
+      "field.weeklyUsage": "每週用量",
+      "field.weeklyLimit": "每週上限",
+      "field.monthlyUsage": "每月用量",
+      "field.monthlyLimit": "每月上限",
+      "field.weeklyWindowStart": "每週視窗開始",
+      "field.expiresAt": "到期時間",
+      "field.date": "日期",
+      "field.model": "模型",
+      "field.requests": "請求數",
+      "field.inputTokens": "輸入 Token",
+      "field.outputTokens": "輸出 Token",
+      "field.cacheCreationTokens": "快取建立 Token",
+      "field.cacheReadTokens": "快取讀取 Token",
+      "field.cacheWriteTokens": "快取寫入 Token",
+      "field.totalTokens": "總 Token",
+      "field.cost": "標準費用",
+      "field.actualCost": "實際費用",
+      "field.accountCost": "帳戶費用",
+      "field.averageDuration": "平均耗時",
+      "field.rpm": "RPM",
+      "field.tpm": "TPM",
+      "field.range": "範圍",
+      "common.unlimited": "無限額",
+      "common.yes": "是",
+      "common.no": "否",
+      "common.refresh": "重新整理",
+      "common.success": "成功",
+      "common.failure": "失敗",
+      "common.view": "檢視",
+      "common.noDetails": "暫無明細",
+      "common.itemCount": "{count} 筆",
+      "error.rememberedExpiredPrompt": "已儲存的 Management Key 已過期，請重新輸入",
+      "error.rememberedExpired": "已儲存的 Management Key 已過期",
+      "error.invalidManagementKey": "Management Key 無效或沒有權限",
+      "error.requestFailed": "請求失敗（HTTP {status}）",
+      "error.enterManagementKey": "請輸入 Management Key",
+      "message.loggedOut": "已登出並清除目前瀏覽器記住的 Key",
+      "source.summary": "讀取 {count} 項",
+      "source.failed": "，{count} 類介面無法使用",
+      "provider.defaultOpenAI": "OpenAI 相容 {index}",
+      "provider.defaultName": "{source} {index}",
+      "footer.dataDir": "持久化目錄：{path}",
+      "settings.configured": "已設定：{hint}",
+      "settings.updatedAt": "更新於 {time}",
+      "config.monitorAria": "監控 {name}",
+      "config.missingCPA": " · CPA 中未發現",
+      "config.inheritProxy": "繼承全域代理",
+      "config.saveProxy": "儲存代理",
+      "config.clearDedicatedProxy": "清除專屬代理",
+      "config.monitored": "已納入監控",
+      "config.unmonitored": "未監控",
+      "config.dedicatedProxy": "專屬代理 {hint}",
+      "monitor.summary": "{count} 個供應商已納入監控",
+      "monitor.updated": "更新：{time}",
+      "monitor.neverRefreshed": "尚未重新整理",
+      "monitor.noData": "暫無探測資料",
+      "error.probeFailed": "探測失敗",
+      "summary.mode": "模式",
+      "summary.keyValid": "Key 有效",
+      "summary.status": "狀態",
+      "summary.plan": "方案",
+      "summary.remaining": "剩餘額度",
+      "summary.walletBalance": "錢包餘額",
+      "summary.unit": "單位",
+      "summary.expiresAt": "到期時間",
+      "summary.daysLeft": "剩餘天數",
+      "section.totalQuota": "總額度",
+      "section.rateLimits": "速率限制",
+      "section.subscriptionQuota": "訂閱額度",
+      "section.dailyUsage": "每日用量",
+      "section.modelStats": "模型統計",
+      "section.otherFields": "其他回傳欄位",
+      "usage.today": "今日",
+      "usage.total": "累計",
+      "section.requestUsage": "請求與 Token 用量",
+      "section.performance": "吞吐量與耗時",
+      "section.otherMetrics": "其他用量指標",
+      "mode.quotaLimited": "Key 額度限制",
+      "mode.unrestricted": "訂閱或錢包",
+      "mode.legacy": "相容回應",
+      "balance.notRefreshed": "未重新整理",
+      "balance.ruleBased": "額度由速率限制或訂閱規則決定",
+      "batch.refreshing": "重新整理中 {completed}/{total}，成功 {succeeded}，失敗 {failed}，重試 {retries} 次",
+      "batch.retrying": "第 {retry}/{max} 次重試",
+      "batch.lastRefresh": "上次重新整理：成功 {succeeded}，失敗 {failed} · {time}",
+      "message.settingsSaved": "重新整理設定已儲存",
+      "message.globalProxyCleared": "全域代理已清除",
+      "confirm.removeProvider": "移出「{name}」將刪除該供應商已儲存的探測歷史，確定繼續？",
+      "message.providerAdded": "{name} 已納入監控",
+      "message.providerRemoved": "{name} 已移出監控",
+      "error.enterDedicatedProxy": "請輸入專屬代理位址；如需刪除請使用「清除專屬代理」",
+      "message.dedicatedProxySaved": "{name} 的專屬代理已儲存",
+      "message.dedicatedProxyCleared": "{name} 的專屬代理已清除",
+      "message.refreshStarted": "重新整理工作已啟動",
+      "message.reloadedCPA": "已重新讀取 CPA 供應商",
+      "history.providerTitle": "{name} · 探測歷史",
+      "error.managementKeyExpired": "Management Key 已失效，請重新輸入",
+      "error.stateUpdate": "狀態更新失敗",
+      "error.operation": "操作失敗",
+      "error.managementKeyGeneric": "Management Key 無效",
+      "error.rememberedInvalid": "舊版或無效的已儲存 Key 已清除，請重新輸入",
+      "error.rememberedKeyInvalid": "已記住的 Key 無效，請重新輸入",
+      "error.autoLogin": "自動登入失敗"
+    },
+    "en": {
+      "title": "Sub2API Quota Monitor",
+      "boot.checking": "Checking access",
+      "boot.subtitle": "Connecting securely to the Management Center",
+      "login.prompt": "Enter the Management Key",
+      "login.eyebrow": "Sub2API management center",
+      "login.description": "Review balances, quotas, usage, and billing in one place. Credentials stay in this browser.",
+      "login.secureNote": "The Management Key is only used for CPA management requests",
+      "login.signIn": "Enter your Management Key",
+      "login.remember": "Remember Management Key",
+      "login.retention": "Retention period",
+      "login.days3": "3 days",
+      "login.days7": "7 days",
+      "login.days30": "30 days",
+      "login.days90": "90 days",
+      "login.never": "Never expires",
+      "login.enter": "Enter",
+      "login.logout": "Sign out and forget key",
+      "tabs.label": "Sub2API pages",
+      "monitor.title": "Quota Monitor",
+      "config.title": "Provider Configuration",
+      "monitor.refreshAll": "Refresh all",
+      "monitor.providers": "Providers",
+      "monitor.providerList": "Provider selection",
+      "monitor.selectProvider": "Select provider",
+      "monitor.filterProviders": "Filter providers",
+      "monitor.noMatches": "No matching providers",
+      "monitor.providerDetail": "Provider details",
+      "monitor.current": "Current status",
+      "monitor.dataConfig": "Data configuration",
+      "monitor.refreshProvider": "Refresh {name}",
+      "batch.idle": "Idle",
+      "monitor.empty": "No Sub2API providers are selected for monitoring",
+      "history.title": "Probe History",
+      "history.limit": "Showing up to the latest 100 records",
+      "history.loading": "Loading probe history",
+      "history.empty": "No probe history",
+      "cleanup.title": "Data cleanup",
+      "cleanup.description": "Manage saved balance probe history by provider and time range.",
+      "cleanup.manualTitle": "Manual cleanup",
+      "cleanup.manualDescription": "Select providers and a cleanup mode. All data removes every probe record for the selection.",
+      "cleanup.rangeMode": "Cleanup mode",
+      "cleanup.modeAll": "All data",
+      "cleanup.modeDays": "Retention days",
+      "cleanup.modeDate": "Cutoff date",
+      "cleanup.autoTitle": "Automatic cleanup",
+      "cleanup.providers": "Providers to clean",
+      "cleanup.allProviders": "All providers",
+      "cleanup.days": "Clean data older than {days} days",
+      "cleanup.daysLabel": "Retention days",
+      "cleanup.beforeDate": "Delete data before this date",
+      "cleanup.beforeDateLabel": "Cutoff date",
+      "cleanup.cleanupNow": "Clean now",
+      "cleanup.autoEnabled": "Enable daily automatic cleanup",
+      "cleanup.hour": "Run at hour",
+      "cleanup.timezone": "Execution timezone",
+      "cleanup.timezonePlaceholder": "Server default, e.g. Asia/Shanghai",
+      "cleanup.autoDays": "Automatically delete data older than",
+      "cleanup.save": "Save automatic cleanup",
+      "cleanup.note": "Cleanup affects probe history only. If the latest record is deleted, balances show as not refreshed until the next refresh. Provider configuration and CPA data are unchanged.",
+      "cleanup.noProviders": "No providers are available for cleanup",
+      "cleanup.chooseProvider": "Select at least one provider",
+      "cleanup.saved": "Automatic cleanup settings saved",
+      "cleanup.completed": "Cleaned {count} probe records",
+      "error.cleanupDays": "Cleanup days must be an integer from 1 to 3650",
+      "error.cleanupHour": "Execution hour must be an integer from 0 to 23",
+      "error.cleanupDateFormat": "The cutoff date must use YYYY-MM-DD",
+      "error.cleanupTimezone": "Enter a valid IANA timezone, such as Asia/Shanghai",
+      "confirm.cleanupHistory": "Clean probe history for the selected providers? This action cannot be undone.",
+      "table.time": "Time",
+      "table.result": "Result",
+      "table.mode": "Mode",
+      "table.plan": "Plan",
+      "table.remaining": "Remaining quota",
+      "table.status": "Status",
+      "table.details": "Details",
+      "settings.title": "Refresh Settings",
+      "settings.globalProxy": "Global proxy",
+      "settings.direct": "Direct connection",
+      "settings.clearProxy": "Clear proxy",
+      "settings.concurrency": "Concurrency",
+      "settings.timeoutSeconds": "Timeout (seconds)",
+      "settings.retryCount": "Retry count",
+      "error.retryCount": "Retry count must be an integer from 0 to 5",
+      "settings.intervalMinutes": "Interval (minutes)",
+      "settings.autoRefresh": "Automatic refresh",
+      "settings.save": "Save settings",
+      "settings.queryTitle": "Usage query range",
+      "settings.usageDays": "Daily detail days",
+      "settings.usageStartDate": "Model statistics start date",
+      "settings.usageEndDate": "Model statistics end date",
+      "settings.usageTimezone": "Daily statistics timezone",
+      "settings.usageTimezonePlaceholder": "Server default, e.g. Asia/Shanghai",
+      "settings.usageScopeHint": "Days and timezone affect daily details only; start and end dates affect model statistics only, with the end date included. Balance, quota, and today/total summaries are unchanged.",
+      "error.usageDays": "Daily detail days must be an integer from 1 to 90",
+      "error.usageDateFormat": "Model statistics dates must use the YYYY-MM-DD format",
+      "error.usageDateRange": "The model statistics start date must not be after the end date",
+      "error.usageTimezone": "Enter a valid IANA timezone, such as Asia/Shanghai",
+      "usageQuery.serverDefault": "Sub2API server default",
+      "section.billing": "Token billing multiplier",
+      "billing.effectiveRate": "Current effective multiplier",
+      "billing.groupRate": "Group multiplier",
+      "billing.userRate": "User-specific multiplier",
+      "billing.resolvedRate": "Resolved base multiplier",
+      "billing.scope": "Billing scope",
+      "billing.scopeToken": "Token",
+      "billing.peakStatus": "Peak billing",
+      "billing.enabled": "Enabled",
+      "billing.disabled": "Disabled",
+      "billing.peakWindow": "Peak window",
+      "billing.peakRate": "Peak multiplier",
+      "billing.appliedPeakRate": "Currently applied peak multiplier",
+      "billing.timezone": "Peak billing timezone",
+      "billing.observedAt": "Upstream observation time",
+      "billing.unavailable": "Billing multiplier is currently unavailable",
+      "billing.error.notSupported": "This Sub2API version or run mode does not support the billing multiplier endpoint",
+      "billing.error.forbidden": "This API key has no billing group or cannot view its billing multiplier",
+      "billing.error.unauthorized": "The billing multiplier endpoint did not accept this API key",
+      "billing.error.timeout": "The billing multiplier request timed out",
+      "billing.error.canceled": "The billing multiplier request was canceled",
+      "billing.error.http": "The billing multiplier endpoint returned HTTP {status}",
+      "config.reload": "Reload from CPA",
+      "table.monitor": "Monitor",
+      "table.provider": "Provider",
+      "table.baseURL": "Base URL",
+      "table.key": "Key",
+      "table.dedicatedProxy": "Dedicated proxy",
+      "config.empty": "No static provider with both a Base URL and API Key was found",
+      "source.openaiCompatibility": "OpenAI compatible",
+      "source.vertexCompatibility": "Vertex compatible",
+      "field.window": "Window",
+      "field.limit": "Limit",
+      "field.used": "Used",
+      "field.remaining": "Remaining",
+      "field.unit": "Unit",
+      "field.windowStart": "Window start",
+      "field.resetAt": "Reset time",
+      "field.dailyUsage": "Daily usage",
+      "field.dailyLimit": "Daily limit",
+      "field.weeklyUsage": "Weekly usage",
+      "field.weeklyLimit": "Weekly limit",
+      "field.monthlyUsage": "Monthly usage",
+      "field.monthlyLimit": "Monthly limit",
+      "field.weeklyWindowStart": "Weekly window start",
+      "field.expiresAt": "Expires at",
+      "field.date": "Date",
+      "field.model": "Model",
+      "field.requests": "Requests",
+      "field.inputTokens": "Input tokens",
+      "field.outputTokens": "Output tokens",
+      "field.cacheCreationTokens": "Cache creation tokens",
+      "field.cacheReadTokens": "Cache read tokens",
+      "field.cacheWriteTokens": "Cache write tokens",
+      "field.totalTokens": "Total tokens",
+      "field.cost": "Standard cost",
+      "field.actualCost": "Actual cost",
+      "field.accountCost": "Account cost",
+      "field.averageDuration": "Average duration",
+      "field.rpm": "RPM",
+      "field.tpm": "TPM",
+      "field.range": "Range",
+      "common.unlimited": "Unlimited",
+      "common.yes": "Yes",
+      "common.no": "No",
+      "common.refresh": "Refresh",
+      "common.success": "Success",
+      "common.failure": "Failure",
+      "common.view": "View",
+      "common.noDetails": "No details",
+      "common.itemCount": "{count} items",
+      "error.rememberedExpiredPrompt": "The saved Management Key has expired. Enter it again.",
+      "error.rememberedExpired": "The saved Management Key has expired",
+      "error.invalidManagementKey": "The Management Key is invalid or unauthorized",
+      "error.requestFailed": "Request failed (HTTP {status})",
+      "error.enterManagementKey": "Enter the Management Key",
+      "message.loggedOut": "Signed out and removed the key remembered by this browser",
+      "source.summary": "Loaded {count} entries",
+      "source.failed": "; {count} source types unavailable",
+      "provider.defaultOpenAI": "OpenAI compatible {index}",
+      "provider.defaultName": "{source} {index}",
+      "footer.dataDir": "Persistence directory: {path}",
+      "settings.configured": "Configured: {hint}",
+      "settings.updatedAt": "Updated {time}",
+      "config.monitorAria": "Monitor {name}",
+      "config.missingCPA": " · Not found in CPA",
+      "config.inheritProxy": "Inherit global proxy",
+      "config.saveProxy": "Save proxy",
+      "config.clearDedicatedProxy": "Clear dedicated proxy",
+      "config.monitored": "Monitored",
+      "config.unmonitored": "Not monitored",
+      "config.dedicatedProxy": "Dedicated proxy {hint}",
+      "monitor.summary": "{count} providers monitored",
+      "monitor.updated": "Updated: {time}",
+      "monitor.neverRefreshed": "Not refreshed yet",
+      "monitor.noData": "No probe data",
+      "error.probeFailed": "Probe failed",
+      "summary.mode": "Mode",
+      "summary.keyValid": "Key valid",
+      "summary.status": "Status",
+      "summary.plan": "Plan",
+      "summary.remaining": "Remaining quota",
+      "summary.walletBalance": "Wallet balance",
+      "summary.unit": "Unit",
+      "summary.expiresAt": "Expires at",
+      "summary.daysLeft": "Days remaining",
+      "section.totalQuota": "Total quota",
+      "section.rateLimits": "Rate limits",
+      "section.subscriptionQuota": "Subscription quota",
+      "section.dailyUsage": "Daily usage",
+      "section.modelStats": "Model statistics",
+      "section.otherFields": "Other response fields",
+      "usage.today": "Today",
+      "usage.total": "Total",
+      "section.requestUsage": "Request and token usage",
+      "section.performance": "Throughput and duration",
+      "section.otherMetrics": "Other usage metrics",
+      "mode.quotaLimited": "Key quota limits",
+      "mode.unrestricted": "Subscription or wallet",
+      "mode.legacy": "Compatible response",
+      "balance.notRefreshed": "Not refreshed",
+      "balance.ruleBased": "Quota is governed by rate limits or subscription rules",
+      "batch.refreshing": "Refreshing {completed}/{total}; {succeeded} succeeded, {failed} failed, {retries} retries",
+      "batch.retrying": "Retry {retry}/{max}",
+      "batch.lastRefresh": "Last refresh: {succeeded} succeeded, {failed} failed · {time}",
+      "message.settingsSaved": "Refresh settings saved",
+      "message.globalProxyCleared": "Global proxy cleared",
+      "confirm.removeProvider": "Removing “{name}” will delete its saved probe history. Continue?",
+      "message.providerAdded": "{name} is now monitored",
+      "message.providerRemoved": "{name} was removed from monitoring",
+      "error.enterDedicatedProxy": "Enter a dedicated proxy address, or use “Clear dedicated proxy” to remove it",
+      "message.dedicatedProxySaved": "Dedicated proxy saved for {name}",
+      "message.dedicatedProxyCleared": "Dedicated proxy cleared for {name}",
+      "message.refreshStarted": "Refresh task started",
+      "message.reloadedCPA": "CPA providers reloaded",
+      "history.providerTitle": "{name} · Probe history",
+      "error.managementKeyExpired": "The Management Key is no longer valid. Enter it again.",
+      "error.stateUpdate": "Failed to update status",
+      "error.operation": "Operation failed",
+      "error.managementKeyGeneric": "Invalid Management Key",
+      "error.rememberedInvalid": "The old or invalid saved key was removed. Enter it again.",
+      "error.rememberedKeyInvalid": "The remembered key is invalid. Enter it again.",
+      "error.autoLogin": "Automatic sign-in failed"
+    },
+    "ru": {
+      "title": "Мониторинг квот Sub2API",
+      "boot.checking": "Проверка доступа",
+      "boot.subtitle": "Безопасное подключение к центру управления",
+      "login.prompt": "Введите Management Key",
+      "login.eyebrow": "Sub2API management center",
+      "login.description": "Просматривайте балансы, квоты, использование и тарификацию в одном месте. Ключ хранится только в этом браузере.",
+      "login.secureNote": "Management Key используется только для запросов к управлению CPA",
+      "login.signIn": "Введите Management Key",
+      "login.remember": "Запомнить Management Key",
+      "login.retention": "Срок хранения",
+      "login.days3": "3 дня",
+      "login.days7": "7 дней",
+      "login.days30": "30 дней",
+      "login.days90": "90 дней",
+      "login.never": "Без срока",
+      "login.enter": "Войти",
+      "login.logout": "Выйти и забыть ключ",
+      "tabs.label": "Страницы Sub2API",
+      "monitor.title": "Мониторинг квот",
+      "config.title": "Настройка поставщиков",
+      "monitor.refreshAll": "Обновить всё",
+      "monitor.providers": "Поставщики",
+      "monitor.providerList": "Выбор поставщика",
+      "monitor.selectProvider": "Выберите поставщика",
+      "monitor.filterProviders": "Фильтр поставщиков",
+      "monitor.noMatches": "Нет подходящих поставщиков",
+      "monitor.providerDetail": "Сведения о поставщике",
+      "monitor.current": "Текущее состояние",
+      "monitor.dataConfig": "Настройка данных",
+      "monitor.refreshProvider": "Обновить {name}",
+      "batch.idle": "Ожидание",
+      "monitor.empty": "Не выбраны поставщики Sub2API для мониторинга",
+      "history.title": "История проверок",
+      "history.limit": "Показаны последние 100 записей",
+      "history.loading": "Загрузка истории проверок",
+      "history.empty": "История проверок пуста",
+      "cleanup.title": "Очистка данных",
+      "cleanup.description": "Управление историей проверок баланса по поставщикам и диапазону времени.",
+      "cleanup.manualTitle": "Ручная очистка",
+      "cleanup.manualDescription": "Выберите поставщиков и режим очистки. Режим «Все данные» удаляет всю историю проверок выбранных поставщиков.",
+      "cleanup.rangeMode": "Режим очистки",
+      "cleanup.modeAll": "Все данные",
+      "cleanup.modeDays": "Срок хранения",
+      "cleanup.modeDate": "Дата отсечения",
+      "cleanup.autoTitle": "Автоматическая очистка",
+      "cleanup.providers": "Поставщики для очистки",
+      "cleanup.allProviders": "Все поставщики",
+      "cleanup.days": "Очистить данные старше {days} дней",
+      "cleanup.daysLabel": "Срок хранения, дней",
+      "cleanup.beforeDate": "Удалить данные до этой даты",
+      "cleanup.beforeDateLabel": "Дата отсечения",
+      "cleanup.cleanupNow": "Очистить сейчас",
+      "cleanup.autoEnabled": "Включить ежедневную очистку",
+      "cleanup.hour": "Час запуска",
+      "cleanup.timezone": "Часовой пояс выполнения",
+      "cleanup.timezonePlaceholder": "По умолчанию сервера, например Asia/Shanghai",
+      "cleanup.autoDays": "Автоматически удалять данные старше",
+      "cleanup.save": "Сохранить автоматическую очистку",
+      "cleanup.note": "Очистка затрагивает только историю проверок. После удаления последней записи баланс будет считаться необновлённым до следующей проверки. Настройки поставщиков и данные CPA не меняются.",
+      "cleanup.noProviders": "Нет поставщиков для очистки",
+      "cleanup.chooseProvider": "Выберите хотя бы одного поставщика",
+      "cleanup.saved": "Настройки автоматической очистки сохранены",
+      "cleanup.completed": "Очищено записей проверок: {count}",
+      "error.cleanupDays": "Срок очистки должен быть целым числом от 1 до 3650",
+      "error.cleanupHour": "Час запуска должен быть целым числом от 0 до 23",
+      "error.cleanupDateFormat": "Дата отсечения должна быть в формате YYYY-MM-DD",
+      "error.cleanupTimezone": "Введите корректный часовой пояс IANA, например Asia/Shanghai",
+      "confirm.cleanupHistory": "Очистить историю проверок выбранных поставщиков? Это действие нельзя отменить.",
+      "table.time": "Время",
+      "table.result": "Результат",
+      "table.mode": "Режим",
+      "table.plan": "Тариф",
+      "table.remaining": "Остаток квоты",
+      "table.status": "Статус",
+      "table.details": "Подробности",
+      "settings.title": "Настройки обновления",
+      "settings.globalProxy": "Общий прокси",
+      "settings.direct": "Прямое подключение",
+      "settings.clearProxy": "Очистить прокси",
+      "settings.concurrency": "Параллельность",
+      "settings.timeoutSeconds": "Тайм-аут (секунды)",
+      "settings.retryCount": "Количество повторов",
+      "error.retryCount": "Количество повторов должно быть целым числом от 0 до 5",
+      "settings.intervalMinutes": "Интервал (минуты)",
+      "settings.autoRefresh": "Автоматическое обновление",
+      "settings.save": "Сохранить настройки",
+      "settings.queryTitle": "Диапазон запроса использования",
+      "settings.usageDays": "Дни ежедневной детализации",
+      "settings.usageStartDate": "Начальная дата статистики моделей",
+      "settings.usageEndDate": "Конечная дата статистики моделей",
+      "settings.usageTimezone": "Часовой пояс ежедневной статистики",
+      "settings.usageTimezonePlaceholder": "По умолчанию сервера, например Asia/Shanghai",
+      "settings.usageScopeHint": "Дни и часовой пояс влияют только на ежедневные данные; начальная и конечная даты влияют только на статистику моделей, конечный день включён. Баланс, квота и сводки за сегодня/всё время не меняются.",
+      "error.usageDays": "Количество дней должно быть целым числом от 1 до 90",
+      "error.usageDateFormat": "Даты статистики моделей должны иметь формат YYYY-MM-DD",
+      "error.usageDateRange": "Начальная дата статистики моделей не может быть позже конечной",
+      "error.usageTimezone": "Введите корректный часовой пояс IANA, например Asia/Shanghai",
+      "usageQuery.serverDefault": "По умолчанию сервера Sub2API",
+      "section.billing": "Множитель тарификации токенов",
+      "billing.effectiveRate": "Текущий итоговый множитель",
+      "billing.groupRate": "Множитель группы",
+      "billing.userRate": "Персональный множитель",
+      "billing.resolvedRate": "Базовый итоговый множитель",
+      "billing.scope": "Область тарификации",
+      "billing.scopeToken": "Токены",
+      "billing.peakStatus": "Пиковая тарификация",
+      "billing.enabled": "Включена",
+      "billing.disabled": "Отключена",
+      "billing.peakWindow": "Пиковый интервал",
+      "billing.peakRate": "Пиковый множитель",
+      "billing.appliedPeakRate": "Применённый пиковый множитель",
+      "billing.timezone": "Часовой пояс пиковой тарификации",
+      "billing.observedAt": "Время наблюдения сервера",
+      "billing.unavailable": "Множитель тарификации сейчас недоступен",
+      "billing.error.notSupported": "Эта версия или режим Sub2API не поддерживает интерфейс множителя тарификации",
+      "billing.error.forbidden": "У API Key нет группы тарификации или доступа к её множителю",
+      "billing.error.unauthorized": "Интерфейс множителя тарификации не принял этот API Key",
+      "billing.error.timeout": "Время ожидания запроса множителя тарификации истекло",
+      "billing.error.canceled": "Запрос множителя тарификации отменён",
+      "billing.error.http": "Интерфейс множителя тарификации вернул HTTP {status}",
+      "config.reload": "Перечитать из CPA",
+      "table.monitor": "Мониторинг",
+      "table.provider": "Поставщик",
+      "table.baseURL": "Base URL",
+      "table.key": "Ключ",
+      "table.dedicatedProxy": "Отдельный прокси",
+      "config.empty": "Не найден статический поставщик с Base URL и API Key",
+      "source.openaiCompatibility": "Совместимый с OpenAI",
+      "source.vertexCompatibility": "Совместимый с Vertex",
+      "field.window": "Окно",
+      "field.limit": "Лимит",
+      "field.used": "Использовано",
+      "field.remaining": "Осталось",
+      "field.unit": "Единица",
+      "field.windowStart": "Начало окна",
+      "field.resetAt": "Время сброса",
+      "field.dailyUsage": "Расход за день",
+      "field.dailyLimit": "Дневной лимит",
+      "field.weeklyUsage": "Расход за неделю",
+      "field.weeklyLimit": "Недельный лимит",
+      "field.monthlyUsage": "Расход за месяц",
+      "field.monthlyLimit": "Месячный лимит",
+      "field.weeklyWindowStart": "Начало недельного окна",
+      "field.expiresAt": "Срок действия",
+      "field.date": "Дата",
+      "field.model": "Модель",
+      "field.requests": "Запросы",
+      "field.inputTokens": "Входные токены",
+      "field.outputTokens": "Выходные токены",
+      "field.cacheCreationTokens": "Токены создания кэша",
+      "field.cacheReadTokens": "Токены чтения кэша",
+      "field.cacheWriteTokens": "Токены записи кэша",
+      "field.totalTokens": "Всего токенов",
+      "field.cost": "Стандартная стоимость",
+      "field.actualCost": "Фактическая стоимость",
+      "field.accountCost": "Стоимость аккаунта",
+      "field.averageDuration": "Средняя длительность",
+      "field.rpm": "RPM",
+      "field.tpm": "TPM",
+      "field.range": "Диапазон",
+      "common.unlimited": "Без ограничений",
+      "common.yes": "Да",
+      "common.no": "Нет",
+      "common.refresh": "Обновить",
+      "common.success": "Успешно",
+      "common.failure": "Ошибка",
+      "common.view": "Показать",
+      "common.noDetails": "Нет данных",
+      "common.itemCount": "Записей: {count}",
+      "error.rememberedExpiredPrompt": "Сохранённый Management Key истёк. Введите его снова.",
+      "error.rememberedExpired": "Сохранённый Management Key истёк",
+      "error.invalidManagementKey": "Management Key недействителен или не имеет доступа",
+      "error.requestFailed": "Ошибка запроса (HTTP {status})",
+      "error.enterManagementKey": "Введите Management Key",
+      "message.loggedOut": "Выполнен выход, сохранённый браузером ключ удалён",
+      "source.summary": "Загружено записей: {count}",
+      "source.failed": "; недоступно типов источников: {count}",
+      "provider.defaultOpenAI": "Совместимый с OpenAI {index}",
+      "provider.defaultName": "{source} {index}",
+      "footer.dataDir": "Каталог хранения: {path}",
+      "settings.configured": "Настроено: {hint}",
+      "settings.updatedAt": "Обновлено: {time}",
+      "config.monitorAria": "Мониторинг {name}",
+      "config.missingCPA": " · Не найдено в CPA",
+      "config.inheritProxy": "Использовать общий прокси",
+      "config.saveProxy": "Сохранить прокси",
+      "config.clearDedicatedProxy": "Очистить отдельный прокси",
+      "config.monitored": "Под наблюдением",
+      "config.unmonitored": "Не отслеживается",
+      "config.dedicatedProxy": "Отдельный прокси {hint}",
+      "monitor.summary": "Поставщиков под наблюдением: {count}",
+      "monitor.updated": "Обновлено: {time}",
+      "monitor.neverRefreshed": "Ещё не обновлялось",
+      "monitor.noData": "Нет данных проверки",
+      "error.probeFailed": "Ошибка проверки",
+      "summary.mode": "Режим",
+      "summary.keyValid": "Ключ действителен",
+      "summary.status": "Статус",
+      "summary.plan": "Тариф",
+      "summary.remaining": "Остаток квоты",
+      "summary.walletBalance": "Баланс кошелька",
+      "summary.unit": "Единица",
+      "summary.expiresAt": "Срок действия",
+      "summary.daysLeft": "Осталось дней",
+      "section.totalQuota": "Общая квота",
+      "section.rateLimits": "Ограничения скорости",
+      "section.subscriptionQuota": "Квота подписки",
+      "section.dailyUsage": "Расход по дням",
+      "section.modelStats": "Статистика моделей",
+      "section.otherFields": "Другие поля ответа",
+      "usage.today": "Сегодня",
+      "usage.total": "Всего",
+      "section.requestUsage": "Запросы и токены",
+      "section.performance": "Пропускная способность и длительность",
+      "section.otherMetrics": "Другие показатели расхода",
+      "mode.quotaLimited": "Ограничения квоты ключа",
+      "mode.unrestricted": "Подписка или кошелёк",
+      "mode.legacy": "Совместимый ответ",
+      "balance.notRefreshed": "Не обновлено",
+      "balance.ruleBased": "Квота определяется ограничениями скорости или правилами подписки",
+      "batch.refreshing": "Обновление {completed}/{total}: успешно {succeeded}, ошибок {failed}, повторов {retries}",
+      "batch.retrying": "Повтор {retry}/{max}",
+      "batch.lastRefresh": "Последнее обновление: успешно {succeeded}, ошибок {failed} · {time}",
+      "message.settingsSaved": "Настройки обновления сохранены",
+      "message.globalProxyCleared": "Общий прокси очищен",
+      "confirm.removeProvider": "Удаление «{name}» также удалит сохранённую историю проверок. Продолжить?",
+      "message.providerAdded": "{name} добавлен в мониторинг",
+      "message.providerRemoved": "{name} удалён из мониторинга",
+      "error.enterDedicatedProxy": "Введите адрес отдельного прокси или удалите его кнопкой «Очистить отдельный прокси»",
+      "message.dedicatedProxySaved": "Отдельный прокси для {name} сохранён",
+      "message.dedicatedProxyCleared": "Отдельный прокси для {name} очищен",
+      "message.refreshStarted": "Задача обновления запущена",
+      "message.reloadedCPA": "Поставщики CPA перечитаны",
+      "history.providerTitle": "{name} · История проверок",
+      "error.managementKeyExpired": "Management Key больше не действует. Введите его снова.",
+      "error.stateUpdate": "Не удалось обновить статус",
+      "error.operation": "Операция не выполнена",
+      "error.managementKeyGeneric": "Недействительный Management Key",
+      "error.rememberedInvalid": "Старый или недействительный сохранённый ключ удалён. Введите его снова.",
+      "error.rememberedKeyInvalid": "Сохранённый ключ недействителен. Введите его снова.",
+      "error.autoLogin": "Автоматический вход не выполнен"
+    }
+  }
+  </script>
+  <script>
+  (() => {
+    'use strict';
+    const API = '/v0/management/sub2api-balance';
+    const KEY_STORAGE = 'sub2api-balance.management-key';
+    const KEY_STORAGE_VERSION = 1;
+    const LANGUAGE_STORAGE = 'cli-proxy-language';
+    const I18N = JSON.parse(document.getElementById('translations').textContent);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const SOURCES = [
+      {type:'openai-compatibility',labelKey:'source.openaiCompatibility',endpoint:'/v0/management/openai-compatibility',root:'openai-compatibility',openai:true},
+      {type:'claude-api-key',label:'Claude',endpoint:'/v0/management/claude-api-key',root:'claude-api-key'},
+      {type:'codex-api-key',label:'Codex',endpoint:'/v0/management/codex-api-key',root:'codex-api-key'},
+      {type:'gemini-api-key',label:'Gemini',endpoint:'/v0/management/gemini-api-key',root:'gemini-api-key'},
+      {type:'interactions-api-key',label:'Interactions',endpoint:'/v0/management/interactions-api-key',root:'interactions-api-key'},
+      {type:'xai-api-key',label:'xAI',endpoint:'/v0/management/xai-api-key',root:'xai-api-key'},
+      {type:'vertex-api-key',labelKey:'source.vertexCompatibility',endpoint:'/v0/management/vertex-api-key',root:'vertex-api-key'}
+    ];
+    const KNOWN_DETAILS = new Set(['mode','isValid','status','planName','remaining','unit','balance','quota','rate_limits','expires_at','days_until_expiry','subscription','usage','daily_usage','model_stats']);
+    const FIELD_LABEL_KEYS = {
+      window:'field.window',limit:'field.limit',used:'field.used',remaining:'field.remaining',unit:'field.unit',window_start:'field.windowStart',reset_at:'field.resetAt',
+      daily_usage_usd:'field.dailyUsage',daily_limit_usd:'field.dailyLimit',weekly_usage_usd:'field.weeklyUsage',weekly_limit_usd:'field.weeklyLimit',monthly_usage_usd:'field.monthlyUsage',monthly_limit_usd:'field.monthlyLimit',weekly_window_start:'field.weeklyWindowStart',expires_at:'field.expiresAt',
+      date:'field.date',model:'field.model',requests:'field.requests',input_tokens:'field.inputTokens',output_tokens:'field.outputTokens',cache_creation_tokens:'field.cacheCreationTokens',cache_read_tokens:'field.cacheReadTokens',cache_write_tokens:'field.cacheWriteTokens',total_tokens:'field.totalTokens',cost:'field.cost',actual_cost:'field.actualCost',account_cost:'field.accountCost',average_duration_ms:'field.averageDuration',rpm:'field.rpm',tpm:'field.tpm'
+    };
+    let managementKey = '';
+    let activeKeyExpiresAt;
+    let state = null;
+    let candidates = [];
+    let pollTimer = 0;
+    let toastTimer = 0;
+    let providerMutationRunning = false;
+    let selectedProviderID = '';
+    let providerFilter = '';
+    let monitorDetailMode = 'current';
+    let historyItems = [];
+    let historyProvider = null;
+    let historyIndex = 0;
+    let historyLoading = false;
+    let historyError = '';
+    let historyRequestID = 0;
+    let sourceFailures = 0;
+    let language = 'zh-CN';
+
+    const normalizeLanguage = value => {
+      const normalized = String(value || '').trim().toLowerCase();
+      if (['zh-tw','zh-hk','zh-mo','zh-hant'].some(prefix => normalized.startsWith(prefix))) return 'zh-TW';
+      if (normalized.startsWith('zh')) return 'zh-CN';
+      if (normalized.startsWith('ru')) return 'ru';
+      if (normalized.startsWith('en')) return 'en';
+      return '';
+    };
+    const parseStoredLanguage = raw => {
+      if (!raw) return '';
+      let candidate = raw;
+      try {
+        const stored = JSON.parse(raw);
+        candidate = stored?.state?.language ?? stored?.language ?? stored;
+      } catch {}
+      return typeof candidate === 'string' ? normalizeLanguage(candidate) : '';
+    };
+    const resolveLanguage = () => {
+      try {
+        const parentLanguage = normalizeLanguage(window.parent.document.documentElement.lang);
+        if (parentLanguage) return parentLanguage;
+      } catch {}
+      try {
+        const parentStored = parseStoredLanguage(window.parent.localStorage.getItem(LANGUAGE_STORAGE));
+        if (parentStored) return parentStored;
+      } catch {}
+      try {
+        const stored = parseStoredLanguage(localStorage.getItem(LANGUAGE_STORAGE));
+        if (stored) return stored;
+      } catch {}
+      for (const browserLanguage of navigator.languages || [navigator.language]) {
+        const normalized = normalizeLanguage(browserLanguage);
+        if (normalized) return normalized;
+      }
+      return 'en';
+    };
+    const t = (key, values = {}) => {
+      const template = I18N[language]?.[key] || I18N['zh-CN'][key] || key;
+      return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => String(values[name] ?? ''));
+    };
+    const isISODate = value => {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+      if (!match) return false;
+      const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+      const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const monthDays = [31,leapYear ? 29 : 28,31,30,31,30,31,31,30,31,30,31];
+      return month >= 1 && month <= 12 && day >= 1 && day <= monthDays[month - 1];
+    };
+    const applyStaticTranslations = () => {
+      document.documentElement.lang = language;
+      document.title = t('title');
+      document.querySelectorAll('[data-i18n]').forEach(node => { node.textContent = t(node.dataset.i18n); });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(node => { node.placeholder = t(node.dataset.i18nPlaceholder); });
+      document.querySelectorAll('[data-i18n-aria]').forEach(node => { node.setAttribute('aria-label', t(node.dataset.i18nAria)); });
+    };
+    function syncLanguage() {
+      const next = resolveLanguage();
+      if (next === language && document.documentElement.lang === language) return;
+      language = next;
+      applyStaticTranslations();
+      localizeCandidateNames();
+      if (state) renderAll();
+      renderSourceSummary();
+    }
+
+    const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const resolveTheme = () => {
+      try {
+        const parentTheme = window.parent !== window && window.parent.document.documentElement.getAttribute('data-theme');
+        if (parentTheme === 'dark' || parentTheme === 'white') return parentTheme;
+      } catch {}
+      let preference = 'auto';
+      try {
+        const stored = JSON.parse(localStorage.getItem('cli-proxy-theme') || 'null');
+        preference = stored?.state?.theme || stored?.theme || preference;
+      } catch {}
+      if (preference === 'dark' || preference === 'white') return preference;
+      return systemTheme?.matches ? 'dark' : 'white';
+    };
+    const syncTheme = () => document.documentElement.setAttribute('data-theme', resolveTheme());
+    try {
+      if (window.parent !== window) new MutationObserver(syncTheme).observe(window.parent.document.documentElement, {attributes:true,attributeFilter:['data-theme']});
+    } catch {}
+    try {
+      if (window.parent !== window) new MutationObserver(syncLanguage).observe(window.parent.document.documentElement, {attributes:true,attributeFilter:['lang']});
+    } catch {}
+    window.addEventListener('storage', event => {
+      if (event.key === 'cli-proxy-theme') syncTheme();
+      if (event.key === LANGUAGE_STORAGE) syncLanguage();
+    });
+    systemTheme?.addEventListener?.('change', syncTheme);
+
+    const el = id => document.getElementById(id);
+    const escapeHTML = value => String(value ?? '').replace(/[&<>'"]/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[character]));
+    const maskKey = key => key ? '****' + key.slice(-4) : '****';
+    const sourceKey = item => (item.sourceType || item.source_type) + '\u0000' + (item.sourceRef || item.source_ref);
+    const sourceLabel = type => {
+      const source = SOURCES.find(item => item.type === type);
+      return source?.labelKey ? t(source.labelKey) : source?.label || type;
+    };
+    const isPresent = value => value !== undefined && value !== null && value !== '';
+    const formatTime = value => {
+      if (!value) return '-';
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString(language, {hour12:false});
+    };
+    const formatNumber = (value, digits = 4) => {
+      if (!isPresent(value)) return '-';
+      const number = Number(value);
+      return Number.isFinite(number) ? number.toLocaleString(language, {maximumFractionDigits:digits}) : String(value);
+    };
+    const formatAmount = (value, unit = 'USD') => {
+      if (!isPresent(value)) return '-';
+      if (Number(value) === -1) return t('common.unlimited');
+      return `${formatNumber(value)}${unit ? ' ' + unit : ''}`;
+    };
+    const formatMultiplier = value => isPresent(value) ? `${formatNumber(value)}×` : '-';
+    const scalarText = value => {
+      if (value === true) return t('common.yes');
+      if (value === false) return t('common.no');
+      if (!isPresent(value)) return '-';
+      if (typeof value === 'number') return formatNumber(value);
+      if (typeof value === 'object') return JSON.stringify(value);
+      return String(value);
+    };
+    const fieldLabel = key => FIELD_LABEL_KEYS[key] ? t(FIELD_LABEL_KEYS[key]) : key;
+    language = resolveLanguage();
+    applyStaticTranslations();
+
+    async function authFetch(path, options = {}) {
+      if (activeKeyExpiresAt !== undefined && activeKeyExpiresAt !== null && Date.now() >= activeKeyExpiresAt) {
+        clearRememberedKey();
+        showLogin(t('error.rememberedExpiredPrompt'));
+        const error = new Error(t('error.rememberedExpired'));
+        error.code = 'remembered_key_expired';
+        throw error;
+      }
+      const headers = new Headers(options.headers || {});
+      headers.set('Authorization', 'Bearer ' + managementKey);
+      if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+      const response = await fetch(path, {...options,headers,cache:'no-store'});
+      let data = null;
+      try { data = await response.json(); } catch {}
+      if (!response.ok) {
+        const message = response.status === 401 || response.status === 403 ? t('error.invalidManagementKey') : (data?.error || data?.message || t('error.requestFailed',{status:response.status}));
+        const error = new Error(message);
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    }
+
+    function selectedKeyExpiresAt() {
+      const value = el('rememberExpiry').value;
+      if (value === 'never') return null;
+      const days = [3,7,30,90].includes(Number(value)) ? Number(value) : 7;
+      return Date.now() + days * DAY_MS;
+    }
+
+    function saveRememberedKey(key, expiresAt) {
+      const stored = {version:KEY_STORAGE_VERSION,key,expires_at:expiresAt};
+      try { localStorage.setItem(KEY_STORAGE, JSON.stringify(stored)); } catch {}
+    }
+
+    function clearRememberedKey() {
+      activeKeyExpiresAt = undefined;
+      try { localStorage.removeItem(KEY_STORAGE); } catch {}
+    }
+
+    function readRememberedKey() {
+      let raw = '';
+      try { raw = localStorage.getItem(KEY_STORAGE) || ''; } catch { return null; }
+      if (!raw) return null;
+      let stored;
+      try { stored = JSON.parse(raw); }
+      catch {
+        clearRememberedKey();
+        return {invalid:true};
+      }
+      const expiresAt = stored?.expires_at;
+      if (stored?.version !== KEY_STORAGE_VERSION || typeof stored?.key !== 'string' || !stored.key || (expiresAt !== null && !Number.isFinite(expiresAt))) {
+        clearRememberedKey();
+        return {invalid:true};
+      }
+      if (expiresAt !== null && Date.now() >= expiresAt) {
+        clearRememberedKey();
+        return {expired:true};
+      }
+      return {key:stored.key,expiresAt};
+    }
+
+    async function login(key, remember, expiresAt) {
+      if (!key) throw new Error(t('error.enterManagementKey'));
+      managementKey = key;
+      activeKeyExpiresAt = remember ? expiresAt : undefined;
+      state = await authFetch(API + '/state');
+      await loadCandidates();
+      if (remember) saveRememberedKey(key,expiresAt);
+      else clearRememberedKey();
+      showApp();
+      renderAll();
+      schedulePoll();
+    }
+
+    function showApp() {
+      el('bootView').classList.add('hidden');
+      el('loginView').classList.add('hidden');
+      el('appView').classList.remove('hidden');
+    }
+
+    function showLogin(message = '') {
+      managementKey = '';
+      state = null;
+      candidates = [];
+      selectedProviderID = '';
+      monitorDetailMode = 'current';
+      resetHistoryState();
+      window.clearTimeout(pollTimer);
+      el('bootView').classList.add('hidden');
+      el('appView').classList.add('hidden');
+      el('loginView').classList.remove('hidden');
+      el('managementKey').value = '';
+      el('loginMessage').textContent = message;
+      el('managementKey').focus();
+    }
+
+    function logout() {
+      clearRememberedKey();
+      el('rememberKey').checked = true;
+      el('rememberExpiry').value = '7';
+      toggleRememberExpiryField();
+      showLogin(t('message.loggedOut'));
+    }
+
+    function toggleRememberExpiryField() {
+      el('rememberExpiryField').classList.toggle('hidden',!el('rememberKey').checked);
+    }
+
+    async function loadCandidates() {
+      const stored = new Map((state?.providers || []).map(provider => [sourceKey(provider),provider]));
+      const results = await Promise.allSettled(SOURCES.map(async source => {
+        const data = await authFetch(source.endpoint);
+        return normalizeSource(source, data?.[source.root] || []);
+      }));
+      const next = [];
+      let failed = 0;
+      results.forEach(result => {
+        if (result.status === 'fulfilled') next.push(...result.value);
+        else failed++;
+      });
+      next.forEach(candidate => {
+        const saved = stored.get(sourceKey(candidate));
+        if (!saved) return;
+        candidate.saved = saved;
+        candidate.selected = true;
+        stored.delete(sourceKey(candidate));
+      });
+      for (const saved of stored.values()) {
+        next.push({sourceType:saved.source_type,sourceRef:saved.source_ref,name:saved.name,baseURL:saved.base_url,apiKey:'',keyHint:saved.key_hint,saved,selected:true,missing:true});
+      }
+      candidates = next.sort((left,right) => left.name.localeCompare(right.name,language));
+      sourceFailures = failed;
+      renderSourceSummary();
+    }
+
+    function renderSourceSummary() {
+      el('sourceSummary').textContent = t('source.summary',{count:candidates.length}) + (sourceFailures ? t('source.failed',{count:sourceFailures}) : '');
+    }
+
+    function localizeCandidateNames() {
+      candidates.forEach(candidate => {
+        if (candidate.nameTemplate === 'openai') {
+          candidate.name = t('provider.defaultOpenAI',{index:candidate.nameIndex}) + candidate.nameSuffix;
+        } else if (candidate.nameTemplate === 'source') {
+          const label = sourceLabel(candidate.sourceType);
+          candidate.name = candidate.namePart ? `${label} · ${candidate.namePart}` : t('provider.defaultName',{source:label,index:candidate.nameIndex});
+        }
+      });
+      candidates.sort((left,right) => left.name.localeCompare(right.name,language));
+    }
+
+    function normalizeSource(source, rawItems) {
+      if (!Array.isArray(rawItems)) return [];
+      const out = [];
+      if (source.openai) {
+        rawItems.forEach((provider, providerIndex) => {
+          const baseURL = String(provider['base-url'] || '').trim();
+          let entries = Array.isArray(provider['api-key-entries']) ? provider['api-key-entries'] : [];
+          if (!entries.length && Array.isArray(provider['api-keys'])) entries = provider['api-keys'].map(key => ({'api-key':key}));
+          entries.forEach((entry, keyIndex) => {
+            const apiKey = String(entry['api-key'] || '').trim();
+            if (!baseURL || !apiKey) return;
+            const configuredName = String(provider.name || '').trim();
+            const nameSuffix = entries.length > 1 ? ` #${keyIndex + 1}` : '';
+            const name = (configuredName || t('provider.defaultOpenAI',{index:providerIndex + 1})) + nameSuffix;
+            const ref = String(entry['auth-index'] || `${providerIndex}:${keyIndex}:${baseURL}:${apiKey.slice(-4)}`);
+            out.push({sourceType:source.type,sourceRef:ref,name,baseURL,apiKey,keyHint:maskKey(apiKey),selected:false,saved:null,nameTemplate:configuredName ? '' : 'openai',nameIndex:providerIndex + 1,nameSuffix});
+          });
+        });
+        return out;
+      }
+      rawItems.forEach((item,index) => {
+        const baseURL = String(item['base-url'] || '').trim();
+        const apiKey = String(item['api-key'] || '').trim();
+        if (!baseURL || !apiKey) return;
+        const namePart = String(item.prefix || '').trim();
+        const label = sourceLabel(source.type);
+        const name = namePart ? `${label} · ${namePart}` : t('provider.defaultName',{source:label,index:index + 1});
+        const ref = String(item['auth-index'] || `${index}:${baseURL}:${apiKey.slice(-4)}`);
+        out.push({sourceType:source.type,sourceRef:ref,name,baseURL,apiKey,keyHint:maskKey(apiKey),selected:false,saved:null,nameTemplate:'source',nameIndex:index + 1,namePart});
+      });
+      return out;
+    }
+
+    function syncCandidatesFromState() {
+      const saved = new Map((state?.providers || []).map(provider => [sourceKey(provider),provider]));
+      candidates = candidates.filter(candidate => !candidate.missing || saved.has(sourceKey(candidate)));
+      candidates.forEach(candidate => {
+        candidate.saved = saved.get(sourceKey(candidate)) || null;
+        candidate.selected = Boolean(candidate.saved);
+        saved.delete(sourceKey(candidate));
+      });
+      for (const provider of saved.values()) {
+        candidates.push({sourceType:provider.source_type,sourceRef:provider.source_ref,name:provider.name,baseURL:provider.base_url,apiKey:'',keyHint:provider.key_hint,saved:provider,selected:true,missing:true});
+      }
+      candidates.sort((left,right) => left.name.localeCompare(right.name,language));
+    }
+
+    function renderAll() {
+      el('version').textContent = 'v' + state.version;
+      el('dataDir').textContent = t('footer.dataDir',{path:state.data_dir});
+      renderSettings();
+      renderProviderConfig();
+      renderMonitor();
+      renderCleanupPage();
+      renderBatch();
+    }
+
+    function renderSettings() {
+      const settings = state.settings;
+      el('globalProxy').value = '';
+      el('globalProxy').placeholder = settings.global_proxy_configured ? t('settings.configured',{hint:settings.global_proxy_hint}) : t('settings.direct');
+      el('clearGlobalProxy').disabled = !settings.global_proxy_configured;
+      el('concurrency').value = settings.concurrency;
+      el('timeoutSeconds').value = settings.timeout_seconds;
+      el('retryCount').value = settings.retry_count;
+      el('intervalMinutes').value = settings.refresh_interval_minutes;
+      el('autoRefresh').checked = settings.auto_refresh;
+      el('usageDays').value = settings.usage_days || 30;
+      el('usageStartDate').value = settings.usage_start_date || '';
+      el('usageEndDate').value = settings.usage_end_date || '';
+      el('usageTimezone').value = settings.usage_timezone || '';
+      toggleIntervalField();
+      el('settingsUpdated').textContent = t('settings.updatedAt',{time:formatTime(settings.updated_at)});
+    }
+
+    function toggleIntervalField() {
+      el('intervalField').classList.toggle('hidden', !el('autoRefresh').checked);
+    }
+
+    function renderProviderConfig() {
+      const rows = el('configRows');
+      rows.innerHTML = '';
+      el('configEmpty').classList.toggle('hidden', candidates.length > 0);
+      candidates.forEach((candidate,index) => {
+        const selected = Boolean(candidate.selected);
+        const busy = providerMutationRunning || Boolean(state.active_batch);
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td class="select-cell"><input class="provider-select" data-index="${index}" type="checkbox" aria-label="${escapeHTML(t('config.monitorAria',{name:candidate.name}))}" ${selected ? 'checked' : ''} ${busy ? 'disabled' : ''}></td>
+          <td><div class="provider-name">${escapeHTML(candidate.name)}</div><span class="type-tag">${escapeHTML(sourceLabel(candidate.sourceType))}${candidate.missing ? escapeHTML(t('config.missingCPA')) : ''}</span></td>
+          <td class="base-url">${escapeHTML(candidate.baseURL)}</td>
+          <td class="key-hint">${escapeHTML(candidate.keyHint)}</td>
+          <td class="proxy-cell"><div class="proxy-input-row"><input class="provider-proxy" data-index="${index}" type="password" autocomplete="off" placeholder="${escapeHTML(candidate.saved?.proxy_configured ? t('settings.configured',{hint:candidate.saved.proxy_hint}) : t('config.inheritProxy'))}" ${selected && !busy ? '' : 'disabled'}><button class="btn btn-small provider-proxy-save" data-index="${index}" type="button" ${selected && !busy ? '' : 'disabled'}>${escapeHTML(t('config.saveProxy'))}</button><button class="btn btn-small btn-danger provider-proxy-clear" data-index="${index}" type="button" ${selected && candidate.saved?.proxy_configured && !busy ? '' : 'disabled'}>${escapeHTML(t('config.clearDedicatedProxy'))}</button></div></td>
+          <td class="monitor-state">${selected ? `<span class="status-pill ok">${escapeHTML(t('config.monitored'))}</span>` : `<span class="status-pill">${escapeHTML(t('config.unmonitored'))}</span>`}</td>`;
+        rows.appendChild(row);
+      });
+      document.querySelectorAll('.provider-select').forEach(input => input.addEventListener('change', handleProviderToggle));
+      document.querySelectorAll('.provider-proxy-save').forEach(button => button.addEventListener('click', () => runAction(button, () => saveProviderProxy(Number(button.dataset.index)))));
+      document.querySelectorAll('.provider-proxy-clear').forEach(button => button.addEventListener('click', () => runAction(button, () => clearProviderProxy(Number(button.dataset.index)))));
+    }
+
+    function resetHistoryState() {
+      historyRequestID++;
+      historyItems = [];
+      historyProvider = null;
+      historyIndex = 0;
+      historyLoading = false;
+      historyError = '';
+    }
+
+    function monitorProvider() {
+      return (state?.providers || []).find(provider => provider.id === selectedProviderID) || null;
+    }
+
+    function ensureSelectedProvider(providers) {
+      if (providers.some(provider => provider.id === selectedProviderID)) return false;
+      const nextProviderID = providers[0]?.id || '';
+      if (nextProviderID === selectedProviderID) return false;
+      selectedProviderID = nextProviderID;
+      monitorDetailMode = 'current';
+      resetHistoryState();
+      return true;
+    }
+
+    function selectMonitorProvider(providerID) {
+      if (!providerID || providerID === selectedProviderID) return;
+      const loadHistory = monitorDetailMode === 'history';
+      const detailContent = el('providerDetail').querySelector('.provider-detail-content');
+      if (detailContent) detailContent.scrollTop = 0;
+      selectedProviderID = providerID;
+      resetHistoryState();
+      renderMonitor();
+      if (loadHistory) loadProviderHistory(monitorProvider());
+    }
+
+    function renderMonitor() {
+      const providers = state.providers || [];
+      const selectionChanged = ensureSelectedProvider(providers);
+      const hasProviders = providers.length > 0;
+      el('monitorSummary').textContent = t('monitor.summary',{count:providers.length});
+      el('monitorWorkspace').classList.toggle('hidden',!hasProviders);
+      el('monitorEmpty').classList.toggle('hidden',hasProviders);
+      el('refreshAll').disabled = !hasProviders || Boolean(state.active_batch);
+      const filterText = providerFilter.trim().toLocaleLowerCase(language);
+      const visibleProviders = filterText ? providers.filter(provider => [provider.name,provider.base_url,sourceLabel(provider.source_type)].some(value => String(value || '').toLocaleLowerCase(language).includes(filterText))) : providers;
+      el('providerRailCount').textContent = visibleProviders.length === providers.length ? formatNumber(providers.length,0) : `${formatNumber(visibleProviders.length,0)}/${formatNumber(providers.length,0)}`;
+      const rail = el('providerRailList');
+      const railScrollTop = selectionChanged ? 0 : rail.scrollTop;
+      rail.innerHTML = visibleProviders.length ? visibleProviders.map(provider => providerRailItemHTML(provider)).join('') : `<div class="provider-rail-empty">${escapeHTML(t('monitor.noMatches'))}</div>`;
+      rail.scrollTop = railScrollTop;
+      const selector = el('providerSelect');
+      selector.innerHTML = providers.map(provider => `<option value="${escapeHTML(provider.id)}">${escapeHTML(provider.name)}</option>`).join('');
+      selector.value = selectedProviderID;
+      selector.disabled = !hasProviders;
+      el('providerMobileRefresh').disabled = !hasProviders || Boolean(state.active_batch);
+      if (selectionChanged) {
+        const detailContent = el('providerDetail').querySelector('.provider-detail-content');
+        if (detailContent) detailContent.scrollTop = 0;
+      }
+      renderSelectedProvider(monitorProvider());
+      rail.querySelectorAll('.provider-rail-select').forEach(button => button.addEventListener('click',() => selectMonitorProvider(button.dataset.providerId)));
+      rail.querySelectorAll('.provider-rail-refresh').forEach(button => button.addEventListener('click',() => runAction(button,() => refreshProviders([button.dataset.providerId]))));
+    }
+
+    function providerRailItemHTML(provider) {
+      const latest = provider.latest;
+      const balance = balanceView(latest);
+      const selected = provider.id === selectedProviderID;
+      const disabled = state.active_batch ? 'disabled' : '';
+      const updated = latest ? t('monitor.updated',{time:formatTime(latest.observed_at)}) : t('monitor.neverRefreshed');
+      return `<div class="provider-rail-item${selected ? ' selected' : ''}">
+        <button class="provider-rail-select" data-provider-id="${escapeHTML(provider.id)}" type="button" aria-current="${selected}">
+          <span class="provider-rail-primary"><span class="provider-rail-name">${escapeHTML(provider.name)}</span><span class="provider-rail-balance balance ${balance.className}" title="${escapeHTML(balance.text)}">${escapeHTML(balance.text)}</span></span>
+          <span class="provider-rail-url" title="${escapeHTML(provider.base_url)}">${escapeHTML(provider.base_url)}</span>
+          <span class="provider-rail-updated">${escapeHTML(updated)}</span>
+        </button>
+        <button class="btn btn-small provider-rail-refresh" data-provider-id="${escapeHTML(provider.id)}" type="button" aria-label="${escapeHTML(t('monitor.refreshProvider',{name:provider.name}))}" title="${escapeHTML(t('monitor.refreshProvider',{name:provider.name}))}" ${disabled}>${escapeHTML(t('common.refresh'))}</button>
+      </div>`;
+    }
+
+    function renderSelectedProvider(provider) {
+      const container = el('providerDetail');
+      const detailScrollTop = container.querySelector('.provider-detail-content')?.scrollTop || 0;
+      if (!provider) {
+        container.innerHTML = '';
+        return;
+      }
+      const latest = provider.latest;
+      const balance = balanceView(latest);
+      const statusKey = latest ? latest.success ? 'common.success' : 'common.failure' : 'monitor.neverRefreshed';
+      const statusClass = latest ? latest.success ? 'ok' : 'error' : '';
+      const current = monitorDetailMode === 'current';
+      const history = monitorDetailMode === 'history';
+      container.innerHTML = `<div class="provider-detail-head">
+        <div><h3 class="provider-detail-title">${escapeHTML(provider.name)}</h3><div class="provider-detail-subtitle"><span>${escapeHTML(sourceLabel(provider.source_type))}</span><span class="base-url" title="${escapeHTML(provider.base_url)}">${escapeHTML(provider.base_url)}</span></div><div class="provider-detail-meta"><span class="key-hint">Key ${escapeHTML(provider.key_hint)}</span>${provider.proxy_configured ? `<span>${escapeHTML(t('config.dedicatedProxy',{hint:provider.proxy_hint}))}</span>` : ''}</div></div>
+        <div class="provider-detail-balance"><span class="provider-detail-balance-label">${escapeHTML(t('summary.remaining'))}</span><span class="balance ${balance.className}">${escapeHTML(balance.text)}</span><div class="provider-detail-status-row"><span class="status-pill ${statusClass}">${escapeHTML(t(statusKey))}</span><span class="provider-detail-updated">${latest ? escapeHTML(t('monitor.updated',{time:formatTime(latest.observed_at)})) : escapeHTML(t('monitor.neverRefreshed'))}</span></div></div>
+      </div>
+      <div class="detail-view-tabs" role="tablist" aria-label="${escapeHTML(provider.name)}">
+        <button class="detail-view-tab" data-mode="current" type="button" role="tab" aria-selected="${current}">${escapeHTML(t('monitor.current'))}</button>
+        <button class="detail-view-tab" data-mode="history" type="button" role="tab" aria-selected="${history}">${escapeHTML(t('history.title'))}</button>
+      </div>
+      <div class="provider-detail-content">${current ? currentProviderHTML(provider) : historyPanelHTML(provider)}</div>`;
+      container.querySelector('.provider-detail-content').scrollTop = detailScrollTop;
+      container.querySelectorAll('.detail-view-tab').forEach(button => button.addEventListener('click',() => setMonitorDetailMode(button.dataset.mode)));
+      container.querySelectorAll('.history-show').forEach(button => button.addEventListener('click',() => {
+        historyIndex = Number(button.dataset.index);
+        renderSelectedProvider(provider);
+      }));
+      container.querySelector('.history-retry')?.addEventListener('click',() => loadProviderHistory(provider));
+    }
+
+    function currentProviderHTML(provider) {
+      const latest = provider.latest;
+      const retrying = (state.active_batch?.retrying || []).filter(item => item.provider_id === provider.id);
+      const retryHTML = retrying.length ? `<div class="provider-retry">${retrying.map(item => `${escapeHTML(item.endpoint)} ${escapeHTML(t('batch.retrying',{retry:item.retry,max:item.max_retries}))}`).join('<br>')}</div>` : '';
+      return retryHTML + (latest ? snapshotDetailsHTML(latest,snapshotDetails(latest)) : `<div class="detail-section muted">${escapeHTML(t('monitor.noData'))}</div>`);
+    }
+
+    function cleanupProviderOptionsHTML(providers, className, selectedIDs, allSelected) {
+      const options = providers.length ? providers.map(provider => `<label class="cleanup-provider-option"><input class="${className}" type="checkbox" value="${escapeHTML(provider.id)}" ${allSelected || selectedIDs.has(provider.id) ? 'checked' : ''}><span>${escapeHTML(provider.name)}</span></label>`).join('') : `<div class="cleanup-empty">${escapeHTML(t('cleanup.noProviders'))}</div>`;
+      return `<label class="cleanup-provider-option"><input class="${className}-all" type="checkbox" ${allSelected ? 'checked' : ''}><span>${escapeHTML(t('cleanup.allProviders'))}</span></label><div class="cleanup-provider-list">${options}</div>`;
+    }
+
+    function cleanupPageHTML() {
+      const settings = state.settings || {};
+      const providers = state.providers || [];
+      const autoIDs = new Set(settings.cleanup_provider_ids || []);
+      const autoAll = providers.length > 0 && autoIDs.size === 0;
+      return `<section class="cleanup-panel">
+        <div class="cleanup-grid">
+          <div class="cleanup-block"><h4>${escapeHTML(t('cleanup.manualTitle'))}</h4>
+            <p class="cleanup-note">${escapeHTML(t('cleanup.manualDescription'))}</p>
+            <div class="cleanup-provider-group cleanup-manual-provider-list"><div class="cleanup-provider-heading">${escapeHTML(t('cleanup.providers'))}</div>${cleanupProviderOptionsHTML(providers,'cleanup-manual-provider',new Set(),false)}</div>
+            <fieldset class="cleanup-mode-group"><legend>${escapeHTML(t('cleanup.rangeMode'))}</legend><div class="cleanup-mode-options"><label class="cleanup-mode-option"><input type="radio" name="cleanupMode" value="all"><span>${escapeHTML(t('cleanup.modeAll'))}</span></label><label class="cleanup-mode-option"><input type="radio" name="cleanupMode" value="days" checked><span>${escapeHTML(t('cleanup.modeDays'))}</span></label><label class="cleanup-mode-option"><input type="radio" name="cleanupMode" value="date"><span>${escapeHTML(t('cleanup.modeDate'))}</span></label></div></fieldset>
+            <div class="cleanup-fields"><div class="cleanup-field"><label for="cleanupDays">${escapeHTML(t('cleanup.daysLabel'))}</label><input id="cleanupDays" type="number" min="1" max="3650" value="30"><div class="cleanup-note">${escapeHTML(t('cleanup.days',{days:'N'}))}</div></div><div class="cleanup-field"><label for="cleanupBeforeDate">${escapeHTML(t('cleanup.beforeDateLabel'))}</label><input id="cleanupBeforeDate" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY-MM-DD" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" disabled><div class="cleanup-note">${escapeHTML(t('cleanup.beforeDate'))}</div></div></div>
+            <div class="cleanup-actions"><button class="btn btn-danger cleanup-now" type="button">${escapeHTML(t('cleanup.cleanupNow'))}</button></div>
+          </div>
+          <div class="cleanup-block"><h4>${escapeHTML(t('cleanup.autoTitle'))}</h4>
+            <div class="toggle-row"><input id="cleanupAutoEnabled" type="checkbox" ${settings.cleanup_auto_enabled ? 'checked' : ''}><label for="cleanupAutoEnabled">${escapeHTML(t('cleanup.autoEnabled'))}</label></div>
+            <div class="cleanup-fields"><div class="cleanup-field"><label for="cleanupHour">${escapeHTML(t('cleanup.hour'))}</label><input id="cleanupHour" type="number" min="0" max="23" value="${escapeHTML(settings.cleanup_hour ?? 3)}"></div><div class="cleanup-field"><label for="cleanupAutoDays">${escapeHTML(t('cleanup.autoDays'))}</label><input id="cleanupAutoDays" type="number" min="1" max="3650" value="${escapeHTML(settings.cleanup_days || 30)}"></div><div class="cleanup-field"><label for="cleanupTimezone">${escapeHTML(t('cleanup.timezone'))}</label><input id="cleanupTimezone" type="text" maxlength="100" value="${escapeHTML(settings.cleanup_timezone || '')}" placeholder="${escapeHTML(t('cleanup.timezonePlaceholder'))}"></div></div>
+            <div class="cleanup-provider-group cleanup-auto-provider-list"><div class="cleanup-provider-heading">${escapeHTML(t('cleanup.providers'))}</div>${cleanupProviderOptionsHTML(providers,'cleanup-auto-provider',autoIDs,autoAll)}</div>
+            <div class="cleanup-actions"><button class="btn btn-primary cleanup-save" type="button">${escapeHTML(t('cleanup.save'))}</button></div>
+          </div>
+        </div>
+        <p class="cleanup-note">${escapeHTML(t('cleanup.note'))}</p>
+      </section>`;
+    }
+
+    function renderCleanupPage() {
+      const container = el('cleanupPageContent');
+      container.innerHTML = cleanupPageHTML();
+      container.querySelector('.cleanup-now')?.addEventListener('click',event => runAction(event.currentTarget,cleanupNow));
+      container.querySelector('.cleanup-save')?.addEventListener('click',event => runAction(event.currentTarget,saveCleanupSettings));
+      for (const className of ['cleanup-manual-provider','cleanup-auto-provider']) {
+        const all = container.querySelector(`.${className}-all`);
+        const inputs = [...container.querySelectorAll(`.${className}`)];
+        all?.addEventListener('change',event => inputs.forEach(input => { input.checked = event.currentTarget.checked; }));
+        inputs.forEach(input => input.addEventListener('change',() => {
+          if (all) all.checked = inputs.length > 0 && inputs.every(item => item.checked);
+        }));
+      }
+      const syncMode = () => {
+        const mode = container.querySelector('input[name="cleanupMode"]:checked')?.value || 'days';
+        el('cleanupDays').disabled = mode !== 'days';
+        el('cleanupBeforeDate').disabled = mode !== 'date';
+      };
+      container.querySelectorAll('input[name="cleanupMode"]').forEach(input => input.addEventListener('change',syncMode));
+      syncMode();
+    }
+
+    async function cleanupNow() {
+      const providerIDs = [...document.querySelectorAll('.cleanup-manual-provider:checked')].map(input => input.value);
+      if (!providerIDs.length) throw new Error(t('cleanup.chooseProvider'));
+      const mode = document.querySelector('input[name="cleanupMode"]:checked')?.value || 'days';
+      const daysInput = mode === 'days' ? el('cleanupDays').value.trim() : '';
+      const beforeDate = mode === 'date' ? el('cleanupBeforeDate').value.trim() : '';
+      const days = daysInput === '' ? 0 : Number(daysInput);
+      if (mode === 'days' && (!Number.isInteger(days) || days < 1 || days > 3650)) throw new Error(t('error.cleanupDays'));
+      if (mode === 'date' && !isISODate(beforeDate)) throw new Error(t('error.cleanupDateFormat'));
+      if (!window.confirm(t('confirm.cleanupHistory'))) return;
+      const result = await authFetch(API + '/cleanup',{method:'POST',body:JSON.stringify({provider_ids:providerIDs,days,before_date:beforeDate})});
+      resetHistoryState();
+      await reloadState(false);
+      const provider = monitorProvider();
+      if (monitorDetailMode === 'history' && provider) await loadProviderHistory(provider);
+      renderCleanupPage();
+      toast(t('cleanup.completed',{count:formatNumber(result.deleted || 0,0)}));
+    }
+
+    async function saveCleanupSettings() {
+      const providers = state.providers || [];
+      const allSelected = Boolean(document.querySelector('.cleanup-auto-provider-all')?.checked);
+      const providerIDs = allSelected ? [] : [...document.querySelectorAll('.cleanup-auto-provider:checked')].map(input => input.value);
+      if (!providers.length || (!allSelected && !providerIDs.length)) throw new Error(t('cleanup.chooseProvider'));
+      const hour = Number(el('cleanupHour').value);
+      const days = Number(el('cleanupAutoDays').value);
+      const timezone = el('cleanupTimezone').value.trim();
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error(t('error.cleanupHour'));
+      if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error(t('error.cleanupDays'));
+      if (timezone) {
+        try { new Intl.DateTimeFormat('en-US',{timeZone:timezone}).format(new Date()); }
+        catch { throw new Error(t('error.cleanupTimezone')); }
+      }
+      state.settings = await authFetch(API + '/settings',{method:'PUT',body:JSON.stringify({
+        cleanup_auto_enabled:el('cleanupAutoEnabled').checked,
+        cleanup_hour:hour,
+        cleanup_days:days,
+        cleanup_timezone:timezone,
+        cleanup_provider_ids:providerIDs
+      })});
+      renderCleanupPage();
+      toast(t('cleanup.saved'));
+    }
+
+    function setMonitorDetailMode(mode) {
+      if (mode !== 'current' && mode !== 'history') return;
+      const detailContent = el('providerDetail').querySelector('.provider-detail-content');
+      if (detailContent) detailContent.scrollTop = 0;
+      monitorDetailMode = mode;
+      const provider = monitorProvider();
+      if (mode === 'history' && provider && (!historyProvider || historyProvider.id !== provider.id || historyError)) {
+        loadProviderHistory(provider);
+        return;
+      }
+      renderSelectedProvider(provider);
+    }
+
+    function snapshotDetails(snapshot) {
+      if (snapshot?.details && typeof snapshot.details === 'object' && !Array.isArray(snapshot.details)) return snapshot.details;
+      const fallback = {};
+      if (!snapshot) return fallback;
+      if (snapshot.mode) fallback.mode = snapshot.mode;
+      if (snapshot.is_valid !== undefined) fallback.isValid = snapshot.is_valid;
+      if (snapshot.plan_name) fallback.planName = snapshot.plan_name;
+      if (snapshot.remaining !== undefined) fallback.remaining = snapshot.remaining;
+      if (snapshot.unit) fallback.unit = snapshot.unit;
+      if (snapshot.status) fallback.status = snapshot.status;
+      if (snapshot.usage) fallback.usage = snapshot.usage;
+      return fallback;
+    }
+
+    function snapshotDetailsHTML(snapshot,details = snapshotDetails(snapshot)) {
+      if (!snapshot.success) return `<div class="detail-section"><div class="error-panel">${escapeHTML(snapshot.error || t('error.probeFailed'))}</div></div>`;
+      const unit = details.unit || details.quota?.unit || snapshot.unit || 'USD';
+      const summary = [
+        [t('summary.mode'),modeLabel(details.mode || snapshot.mode)],
+        [t('summary.keyValid'),isPresent(details.isValid) ? scalarText(details.isValid) : isPresent(snapshot.is_valid) ? scalarText(snapshot.is_valid) : '-'],
+        [t('summary.status'),scalarText(details.status || snapshot.status)],
+        [t('summary.plan'),scalarText(details.planName || snapshot.plan_name)],
+        [t('summary.walletBalance'),isPresent(details.balance) ? formatAmount(details.balance,unit) : '-'],
+        [t('summary.unit'),scalarText(unit)],
+        [t('summary.expiresAt'),formatTime(details.expires_at || details.subscription?.expires_at)],
+        [t('summary.daysLeft'),scalarText(details.days_until_expiry)]
+      ];
+      let html = `<div class="monitor-summary">${summary.map(item => `<div class="summary-cell"><span class="summary-label">${escapeHTML(item[0])}</span><span class="summary-value">${escapeHTML(item[1])}</span></div>`).join('')}</div>`;
+      html += billingHTML(snapshot.billing,snapshot.billing_error);
+      if (details.quota && typeof details.quota === 'object') html += detailDefinitionHTML(t('section.totalQuota'),details.quota,['limit','used','remaining','unit'],unit);
+      if (Array.isArray(details.rate_limits)) html += detailTableHTML(t('section.rateLimits'),details.rate_limits,['window','limit','used','remaining','window_start','reset_at']);
+      if (details.subscription && typeof details.subscription === 'object') html += detailDefinitionHTML(t('section.subscriptionQuota'),details.subscription,['daily_usage_usd','daily_limit_usd','weekly_usage_usd','weekly_limit_usd','monthly_usage_usd','monthly_limit_usd','weekly_window_start','expires_at'],unit);
+      if (details.usage && typeof details.usage === 'object') html += usageHTML(details.usage,unit);
+      if (Array.isArray(details.daily_usage)) html += detailTableHTML(t('section.dailyUsage'),details.daily_usage,['date','requests','input_tokens','output_tokens','cache_creation_tokens','cache_read_tokens','cache_write_tokens','total_tokens','cost','actual_cost'],usageQueryMetadata(snapshot.usage_query,'daily'));
+      if (Array.isArray(details.model_stats)) html += detailTableHTML(t('section.modelStats'),details.model_stats,['model','requests','input_tokens','output_tokens','cache_creation_tokens','cache_read_tokens','total_tokens','cost','actual_cost'],usageQueryMetadata(snapshot.usage_query,'model'));
+      const extras = Object.fromEntries(Object.entries(details).filter(([key]) => !KNOWN_DETAILS.has(key)));
+      if (Object.keys(extras).length) html += `<section class="detail-section"><h4>${escapeHTML(t('section.otherFields'))}</h4><pre class="raw-json">${escapeHTML(JSON.stringify(extras,null,2))}</pre></section>`;
+      return html;
+    }
+
+    function usageQueryMetadata(query,section) {
+      if (!query || typeof query !== 'object') return [];
+      const fallback = t('usageQuery.serverDefault');
+      if (section === 'daily') return [
+        [t('settings.usageDays'),isPresent(query.days) ? formatNumber(query.days,0) : fallback],
+        [t('settings.usageTimezone'),query.timezone || fallback]
+      ];
+      return [
+        [t('settings.usageStartDate'),query.start_date || fallback],
+        [t('settings.usageEndDate'),query.end_date || fallback]
+      ];
+    }
+
+    function billingHTML(billing,errorCode) {
+      if (!billing || typeof billing !== 'object') {
+        if (!errorCode) return '';
+        return `<section class="detail-section"><h4>${escapeHTML(t('section.billing'))}</h4><div class="muted">${escapeHTML(billingErrorText(errorCode))}</div></section>`;
+      }
+      const items = [
+        [t('billing.effectiveRate'),formatMultiplier(billing.effective_rate_multiplier)],
+        [t('billing.groupRate'),formatMultiplier(billing.group_rate_multiplier)],
+        [t('billing.resolvedRate'),formatMultiplier(billing.resolved_rate_multiplier)]
+      ];
+      if (isPresent(billing.user_rate_multiplier)) items.push([t('billing.userRate'),formatMultiplier(billing.user_rate_multiplier)]);
+      items.push([t('billing.scope'),billing.billing_scope === 'token' ? t('billing.scopeToken') : scalarText(billing.billing_scope)]);
+      items.push([t('billing.peakStatus'),t(billing.peak_rate_enabled ? 'billing.enabled' : 'billing.disabled')]);
+      if (billing.peak_rate_enabled) {
+        const peakWindow = billing.peak_start && billing.peak_end ? `${billing.peak_start}-${billing.peak_end}` : '-';
+        items.push([t('billing.peakWindow'),peakWindow]);
+        items.push([t('billing.peakRate'),formatMultiplier(billing.peak_rate_multiplier)]);
+        items.push([t('billing.appliedPeakRate'),formatMultiplier(billing.applied_peak_multiplier)]);
+        items.push([t('billing.timezone'),scalarText(billing.timezone)]);
+      }
+      items.push([t('billing.observedAt'),formatTime(billing.observed_at)]);
+      return `<section class="detail-section billing-section"><h4>${escapeHTML(t('section.billing'))}</h4><div class="definition-grid">${items.map(item => `<div class="definition-item"><span class="definition-label">${escapeHTML(item[0])}</span><span class="definition-value">${escapeHTML(item[1])}</span></div>`).join('')}</div></section>`;
+    }
+
+    function billingErrorText(code) {
+      const known = {
+        not_supported:'billing.error.notSupported',
+        forbidden:'billing.error.forbidden',
+        unauthorized:'billing.error.unauthorized',
+        timeout:'billing.error.timeout',
+        canceled:'billing.error.canceled'
+      };
+      if (known[code]) return t(known[code]);
+      if (String(code).startsWith('http_')) return t('billing.error.http',{status:String(code).slice(5)});
+      return t('billing.unavailable');
+    }
+
+    function detailDefinitionHTML(title,value,preferredKeys,unit) {
+      const keys = [...preferredKeys.filter(key => Object.prototype.hasOwnProperty.call(value,key)),...Object.keys(value).filter(key => !preferredKeys.includes(key))];
+      if (!keys.length) return '';
+      const items = keys.map(key => {
+        let display = scalarText(value[key]);
+        if (['limit','used','remaining','daily_usage_usd','daily_limit_usd','weekly_usage_usd','weekly_limit_usd','monthly_usage_usd','monthly_limit_usd'].includes(key)) display = formatAmount(value[key],value.unit || unit);
+        if (key.includes('expires') || key.includes('window_start') || key === 'reset_at') display = formatTime(value[key]);
+        return `<div class="definition-item"><span class="definition-label">${escapeHTML(fieldLabel(key))}</span><span class="definition-value">${escapeHTML(display)}</span></div>`;
+      }).join('');
+      return `<section class="detail-section"><h4>${escapeHTML(title)}</h4><div class="definition-grid">${items}</div></section>`;
+    }
+
+    function usageHTML(usage,unit) {
+      let html = '';
+      const rows = [];
+      if (usage.today && typeof usage.today === 'object') rows.push({range:t('usage.today'),...usage.today});
+      if (usage.total && typeof usage.total === 'object') rows.push({range:t('usage.total'),...usage.total});
+      if (rows.length) html += detailTableHTML(t('section.requestUsage'),rows,['range','requests','input_tokens','output_tokens','cache_creation_tokens','cache_read_tokens','total_tokens','cost','actual_cost']);
+      const performance = {};
+      for (const key of ['average_duration_ms','rpm','tpm']) if (Object.prototype.hasOwnProperty.call(usage,key)) performance[key] = usage[key];
+      if (Object.keys(performance).length) html += detailDefinitionHTML(t('section.performance'),performance,['average_duration_ms','rpm','tpm'],unit);
+      const extras = Object.fromEntries(Object.entries(usage).filter(([key]) => !['today','total','average_duration_ms','rpm','tpm'].includes(key)));
+      if (Object.keys(extras).length) html += detailDefinitionHTML(t('section.otherMetrics'),extras,Object.keys(extras),unit);
+      return html;
+    }
+
+    function detailTableHTML(title,items,preferredKeys,queryItems = []) {
+      const keys = [];
+      preferredKeys.forEach(key => { if (items.some(item => item && Object.prototype.hasOwnProperty.call(item,key))) keys.push(key); });
+      items.forEach(item => { if (item && typeof item === 'object') Object.keys(item).forEach(key => { if (!keys.includes(key)) keys.push(key); }); });
+      const queryHTML = queryItems.length ? `<div class="detail-query-meta">${queryItems.map(item => `<span class="detail-query-item"><span class="detail-query-label">${escapeHTML(item[0])}</span><span class="detail-query-value">${escapeHTML(item[1])}</span></span>`).join('')}</div>` : '';
+      if (!keys.length) return `<section class="detail-section"><h4>${escapeHTML(title)}</h4>${queryHTML}<div class="muted">${escapeHTML(t('common.noDetails'))}</div></section>`;
+      const head = keys.map(key => `<th>${escapeHTML(key === 'range' ? t('field.range') : fieldLabel(key))}</th>`).join('');
+      const body = items.map(item => `<tr>${keys.map(key => {
+        const raw = item?.[key];
+        let display = scalarText(raw);
+        if (key.includes('expires') || key.includes('window_start') || key === 'reset_at') display = formatTime(raw);
+        const long = raw && typeof raw === 'object' ? ' class="long-value"' : '';
+        return `<td${long}>${escapeHTML(display)}</td>`;
+      }).join('')}</tr>`).join('');
+      return `<section class="detail-section"><h4>${escapeHTML(title)} <span class="muted small">${escapeHTML(t('common.itemCount',{count:items.length}))}</span></h4>${queryHTML}<div class="table-wrap"><table class="dynamic-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></section>`;
+    }
+
+    function modeLabel(mode) {
+      return ({quota_limited:t('mode.quotaLimited'),unrestricted:t('mode.unrestricted'),legacy:t('mode.legacy')})[mode] || mode || '-';
+    }
+
+    function balanceView(latest) {
+      if (!latest) return {text:t('balance.notRefreshed'),className:'unknown'};
+      if (!latest.success) return {text:latest.error || t('error.probeFailed'),className:'error'};
+      if (latest.unlimited) return {text:t('common.unlimited'),className:'ok'};
+      const details = snapshotDetails(latest);
+      const remaining = isPresent(details.remaining) ? details.remaining : isPresent(details.balance) ? details.balance : isPresent(details.quota?.remaining) ? details.quota.remaining : latest.remaining;
+      if (!isPresent(remaining)) return {text:t('balance.ruleBased'),className:'unknown'};
+      const unit = details.unit || details.quota?.unit || latest.unit || '';
+      return {text:formatAmount(remaining,unit),className:Number(remaining) > 0 ? 'ok' : 'error'};
+    }
+
+    function renderBatch() {
+      const container = el('batchStatus');
+      const dot = container.querySelector('.dot');
+      const text = container.querySelector('span:last-child');
+      dot.className = 'dot';
+      if (state.active_batch) {
+        dot.classList.add('running');
+        const batch = state.active_batch;
+        text.textContent = t('batch.refreshing',{completed:batch.completed,total:batch.total,succeeded:batch.succeeded,failed:batch.failed,retries:batch.retry_count || 0});
+        return;
+      }
+      const batch = state.latest_batch;
+      if (!batch) { text.textContent = t('batch.idle'); return; }
+      dot.classList.add(batch.failed ? 'error' : 'ok');
+      text.textContent = t('batch.lastRefresh',{succeeded:batch.succeeded,failed:batch.failed,time:formatTime(batch.finished_at || batch.started_at)});
+    }
+
+    async function saveSettings() {
+      const usageDays = Number(el('usageDays').value);
+      const usageStartDate = el('usageStartDate').value.trim();
+      const usageEndDate = el('usageEndDate').value.trim();
+      const usageTimezone = el('usageTimezone').value.trim();
+      const retryCount = Number(el('retryCount').value);
+      if (!Number.isInteger(retryCount) || retryCount < 0 || retryCount > 5) throw new Error(t('error.retryCount'));
+      if (!Number.isInteger(usageDays) || usageDays < 1 || usageDays > 90) throw new Error(t('error.usageDays'));
+      if ((usageStartDate && !isISODate(usageStartDate)) || (usageEndDate && !isISODate(usageEndDate))) throw new Error(t('error.usageDateFormat'));
+      if (usageStartDate && usageEndDate && usageStartDate > usageEndDate) throw new Error(t('error.usageDateRange'));
+      if (usageTimezone) {
+        try { new Intl.DateTimeFormat('en-US',{timeZone:usageTimezone}).format(new Date()); }
+        catch { throw new Error(t('error.usageTimezone')); }
+      }
+      const payload = {
+        concurrency:Number(el('concurrency').value),
+        timeout_seconds:Number(el('timeoutSeconds').value),
+        retry_count:retryCount,
+        auto_refresh:el('autoRefresh').checked,
+        refresh_interval_minutes:Number(el('intervalMinutes').value),
+        usage_days:usageDays,
+        usage_start_date:usageStartDate,
+        usage_end_date:usageEndDate,
+        usage_timezone:usageTimezone
+      };
+      const proxy = el('globalProxy').value.trim();
+      if (proxy) payload.global_proxy = proxy;
+      state.settings = await authFetch(API + '/settings',{method:'PUT',body:JSON.stringify(payload)});
+      renderSettings();
+      toast(t('message.settingsSaved'));
+    }
+
+    async function clearGlobalProxy() {
+      state.settings = await authFetch(API + '/settings',{method:'PUT',body:JSON.stringify({global_proxy:''})});
+      renderSettings();
+      toast(t('message.globalProxyCleared'));
+    }
+
+    function selectedProviderPayloads(proxyOverrides = new Map()) {
+      return candidates.filter(candidate => candidate.selected).map(candidate => {
+        const payload = {source_type:candidate.sourceType,source_ref:candidate.sourceRef,name:candidate.name,base_url:candidate.baseURL};
+        if (candidate.saved) payload.id = candidate.saved.id;
+        if (candidate.apiKey) payload.api_key = candidate.apiKey;
+        const key = sourceKey(candidate);
+        if (proxyOverrides.has(key)) payload.proxy_url = proxyOverrides.get(key);
+        return payload;
+      });
+    }
+
+    async function persistSelectedProviders(proxyOverrides = new Map()) {
+      const response = await authFetch(API + '/providers',{method:'PUT',body:JSON.stringify({providers:selectedProviderPayloads(proxyOverrides)})});
+      state.providers = response.providers || [];
+      syncCandidatesFromState();
+      renderProviderConfig();
+      renderMonitor();
+    }
+
+    async function handleProviderToggle(event) {
+      const input = event.currentTarget;
+      const index = Number(input.dataset.index);
+      const candidate = candidates[index];
+      const previous = candidate.selected;
+      if (previous && !input.checked && !window.confirm(t('confirm.removeProvider',{name:candidate.name}))) {
+        input.checked = true;
+        return;
+      }
+      candidate.selected = input.checked;
+      providerMutationRunning = true;
+      renderProviderConfig();
+      try {
+        await persistSelectedProviders();
+        toast(t(candidate.selected ? 'message.providerAdded' : 'message.providerRemoved',{name:candidate.name}));
+      } catch (error) {
+        candidate.selected = previous;
+        handleActionError(error);
+      } finally {
+        providerMutationRunning = false;
+        renderProviderConfig();
+      }
+    }
+
+    async function saveProviderProxy(index) {
+      const candidate = candidates[index];
+      const input = document.querySelector(`.provider-proxy[data-index="${index}"]`);
+      const proxy = input?.value.trim() || '';
+      if (!proxy) throw new Error(t('error.enterDedicatedProxy'));
+      providerMutationRunning = true;
+      renderProviderConfig();
+      try {
+        await persistSelectedProviders(new Map([[sourceKey(candidate),proxy]]));
+        toast(t('message.dedicatedProxySaved',{name:candidate.name}));
+      } finally {
+        providerMutationRunning = false;
+        renderProviderConfig();
+      }
+    }
+
+    async function clearProviderProxy(index) {
+      const candidate = candidates[index];
+      providerMutationRunning = true;
+      renderProviderConfig();
+      try {
+        await persistSelectedProviders(new Map([[sourceKey(candidate),'']]));
+        toast(t('message.dedicatedProxyCleared',{name:candidate.name}));
+      } finally {
+        providerMutationRunning = false;
+        renderProviderConfig();
+      }
+    }
+
+    async function refreshProviders(providerIDs) {
+      const batch = await authFetch(API + '/refresh',{method:'POST',body:JSON.stringify({provider_ids:providerIDs || []})});
+      state.active_batch = batch;
+      renderMonitor();
+      renderBatch();
+      renderProviderConfig();
+      toast(t('message.refreshStarted'));
+      schedulePoll();
+    }
+
+    async function reloadState(renderConfig = false) {
+      const batchWasActive = Boolean(state.active_batch);
+      state = await authFetch(API + '/state');
+      syncCandidatesFromState();
+      el('version').textContent = 'v' + state.version;
+      el('dataDir').textContent = t('footer.dataDir',{path:state.data_dir});
+      renderMonitor();
+      renderBatch();
+      if (renderConfig) renderSettings();
+      if (renderConfig || batchWasActive !== Boolean(state.active_batch)) renderProviderConfig();
+    }
+
+    async function reloadEverything() {
+      state = await authFetch(API + '/state');
+      await loadCandidates();
+      renderAll();
+      toast(t('message.reloadedCPA'));
+    }
+
+    async function loadProviderHistory(provider) {
+      if (!provider) return;
+      const requestID = ++historyRequestID;
+      historyProvider = provider;
+      historyItems = [];
+      historyIndex = 0;
+      historyLoading = true;
+      historyError = '';
+      renderSelectedProvider(provider);
+      try {
+        const data = await authFetch(API + '/history?provider_id=' + encodeURIComponent(provider.id) + '&limit=100');
+        if (requestID !== historyRequestID || selectedProviderID !== provider.id) return;
+        historyItems = data.history || [];
+      } catch (error) {
+        if (requestID !== historyRequestID) return;
+        if (error.status === 401 || error.status === 403) {
+          handleActionError(error);
+          return;
+        }
+        historyError = error.message || t('error.operation');
+      } finally {
+        if (requestID !== historyRequestID) return;
+        historyLoading = false;
+        const current = monitorProvider();
+        if (managementKey && current?.id === provider.id) renderSelectedProvider(current);
+      }
+    }
+
+    function historyPanelHTML(provider) {
+      const head = `<div class="history-panel-head"><div><h3>${escapeHTML(t('history.providerTitle',{name:provider.name}))}</h3><div class="muted small">${escapeHTML(t('history.limit'))}</div></div></div>`;
+      if (historyLoading) return `<section class="history-panel">${head}<div class="history-message" role="status">${escapeHTML(t('history.loading'))}</div></section>`;
+      if (historyError) return `<section class="history-panel">${head}<div class="error-panel" role="alert">${escapeHTML(historyError)}</div><button class="btn btn-small history-retry" type="button">${escapeHTML(t('common.refresh'))}</button></section>`;
+      if (!historyItems.length) return `<section class="history-panel">${head}<div class="history-message">${escapeHTML(t('history.empty'))}</div></section>`;
+      const rows = historyItems.map((item,index) => {
+        const balance = balanceView(item);
+        const selected = index === historyIndex;
+        return `<tr class="history-row${selected ? ' selected' : ''}" aria-current="${selected}"><td class="time">${escapeHTML(formatTime(item.observed_at))}</td><td><span class="status-pill ${item.success ? 'ok' : 'error'}">${escapeHTML(t(item.success ? 'common.success' : 'common.failure'))}</span></td><td>${escapeHTML(modeLabel(item.mode))}</td><td>${escapeHTML(item.plan_name || '-')}</td><td class="balance ${balance.className}">${escapeHTML(balance.text)}</td><td>${escapeHTML(item.status || item.error || '-')}</td><td><button class="btn btn-small history-show" data-index="${index}" type="button">${escapeHTML(t('common.view'))}</button></td></tr>`;
+      }).join('');
+      return `<section class="history-panel">${head}<div class="table-wrap"><table><thead><tr><th>${escapeHTML(t('table.time'))}</th><th>${escapeHTML(t('table.result'))}</th><th>${escapeHTML(t('table.mode'))}</th><th>${escapeHTML(t('table.plan'))}</th><th>${escapeHTML(t('table.remaining'))}</th><th>${escapeHTML(t('table.status'))}</th><th>${escapeHTML(t('table.details'))}</th></tr></thead><tbody>${rows}</tbody></table></div>${historyDetailHTML(provider)}</section>`;
+    }
+
+    function historyDetailHTML(provider) {
+      const item = historyItems[historyIndex];
+      if (!item) return '';
+      return `<div class="history-detail"><div class="section-head"><h3>${escapeHTML(provider.name)} · ${escapeHTML(formatTime(item.observed_at))}</h3><span class="status-pill ${item.success ? 'ok' : 'error'}">${escapeHTML(t(item.success ? 'common.success' : 'common.failure'))}</span></div>${snapshotDetailsHTML(item)}</div>`;
+    }
+
+    function schedulePoll() {
+      window.clearTimeout(pollTimer);
+      if (!managementKey) return;
+      pollTimer = window.setTimeout(async () => {
+        if (providerMutationRunning) {
+          schedulePoll();
+          return;
+        }
+        try { await reloadState(false); }
+        catch (error) {
+          if (error.status === 401 || error.status === 403) {
+            clearRememberedKey();
+            showLogin(t('error.managementKeyExpired'));
+            return;
+          }
+          toast(error.message || t('error.stateUpdate'),true);
+        }
+        schedulePoll();
+      },state?.active_batch ? 1500 : 30000);
+    }
+
+    function switchTab(tab) {
+      const monitor = tab === 'monitor';
+      const config = tab === 'config';
+      el('monitorTab').setAttribute('aria-selected',String(monitor));
+      el('configTab').setAttribute('aria-selected',String(config));
+      el('cleanupTab').setAttribute('aria-selected',String(tab === 'cleanup'));
+      el('monitorPage').classList.toggle('hidden',!monitor);
+      el('configPage').classList.toggle('hidden',!config);
+      el('cleanupPage').classList.toggle('hidden',tab !== 'cleanup');
+      if (tab === 'cleanup') renderCleanupPage();
+    }
+
+    function toast(message,error = false) {
+      window.clearTimeout(toastTimer);
+      const node = el('toast');
+      node.textContent = message;
+      node.className = 'toast' + (error ? ' error' : '');
+      toastTimer = window.setTimeout(() => node.classList.add('hidden'),3500);
+    }
+
+    function handleActionError(error) {
+      if (error.status === 401 || error.status === 403) {
+        clearRememberedKey();
+        showLogin(t('error.managementKeyExpired'));
+        return;
+      }
+      toast(error.message || t('error.operation'),true);
+    }
+
+    async function runAction(button,action) {
+      button.disabled = true;
+      try { await action(); }
+      catch (error) { handleActionError(error); }
+      finally {
+        if (!button.isConnected) return;
+        button.disabled = false;
+        if (button.id === 'refreshAll') button.disabled = !state?.providers?.length || Boolean(state?.active_batch);
+        if (button.id === 'clearGlobalProxy') button.disabled = !state?.settings?.global_proxy_configured;
+      }
+    }
+
+    el('loginForm').addEventListener('submit',async event => {
+      event.preventDefault();
+      const key = el('managementKey').value;
+      el('loginButton').disabled = true;
+      el('loginMessage').textContent = '';
+      try {
+        const remember = el('rememberKey').checked;
+        await login(key,remember,remember ? selectedKeyExpiresAt() : undefined);
+        el('managementKey').value = '';
+      } catch (error) {
+        managementKey = '';
+        el('loginMessage').textContent = error.message || t('error.managementKeyGeneric');
+      } finally { el('loginButton').disabled = false; }
+    });
+    el('logoutButton').addEventListener('click',logout);
+    el('rememberKey').addEventListener('change',toggleRememberExpiryField);
+    document.querySelectorAll('.tab-button').forEach(button => button.addEventListener('click',() => switchTab(button.dataset.tab)));
+    el('autoRefresh').addEventListener('change',toggleIntervalField);
+    el('saveSettings').addEventListener('click',event => runAction(event.currentTarget,saveSettings));
+    el('clearGlobalProxy').addEventListener('click',event => runAction(event.currentTarget,clearGlobalProxy));
+    el('refreshAll').addEventListener('click',event => runAction(event.currentTarget,() => refreshProviders([])));
+    el('reloadProviders').addEventListener('click',event => runAction(event.currentTarget,reloadEverything));
+    el('providerFilter').addEventListener('input',event => {
+      providerFilter = event.currentTarget.value;
+      renderMonitor();
+    });
+    el('providerSelect').addEventListener('change',event => selectMonitorProvider(event.currentTarget.value));
+    el('providerMobileRefresh').addEventListener('click',event => {
+      const provider = monitorProvider();
+      if (provider) runAction(event.currentTarget,() => refreshProviders([provider.id]));
+    });
+
+    (async () => {
+      const remembered = readRememberedKey();
+      if (!remembered?.key) {
+        showLogin(remembered?.expired ? t('error.rememberedExpiredPrompt') : remembered?.invalid ? t('error.rememberedInvalid') : '');
+        return;
+      }
+      el('rememberKey').checked = true;
+      try { await login(remembered.key,true,remembered.expiresAt); }
+      catch (error) {
+        managementKey = '';
+        if (error.status === 401 || error.status === 403) clearRememberedKey();
+        showLogin(error.status === 401 || error.status === 403 ? t('error.rememberedKeyInvalid') : (error.message || t('error.autoLogin')));
+      }
+    })();
+  })();
+  </script>
+</body>
+</html>

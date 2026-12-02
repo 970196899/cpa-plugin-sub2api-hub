@@ -1,0 +1,10 @@
+/dist/
+/*.dll
+/*.dylib
+/*.so
+/*.h
+/cpa-plugin-sub2api-balance-data/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
