@@ -213,17 +213,21 @@ jobs:
 
       - name: Build FreeBSD shared library
         timeout-minutes: 45
-        uses: go-cross/cgo-actions@v1
-        env:
-          GOFLAGS: -trimpath -buildmode=c-shared
-        with:
-          dir: .
-          packages: .
-          targets: freebsd-amd64
-          out-dir: dist/freebsd-amd64
-          output: ${{ env.PLUGIN_NAME }}.so
-          flags: -ldflags=-s -w
-          x-flags: main.pluginVersion=${{ steps.release_metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          SYSROOT="${RUNNER_TEMP}/freebsd-amd64-sysroot"
+          mkdir -p "${SYSROOT}" dist/freebsd-amd64
+          wget -q -O "${RUNNER_TEMP}/base.txz" https://download.freebsd.org/releases/amd64/14.5-RELEASE/base.txz
+          sudo tar -xf "${RUNNER_TEMP}/base.txz" -C "${SYSROOT}"
+          rm -f "${RUNNER_TEMP}/base.txz"
+          CGO_ENABLED=1 \
+            GOOS=freebsd \
+            GOARCH=amd64 \
+            CGO_LDFLAGS="-fuse-ld=lld" \
+            CC="clang --target=x86_64-unknown-freebsd14.5 --sysroot=${SYSROOT}" \
+            go build -trimpath -buildmode=c-shared \
+              -ldflags "-s -w -X main.pluginVersion=${VERSION}" \
+              -o "dist/freebsd-amd64/${PLUGIN_NAME}.so" .
 
       - name: Package plugin
         run: |
