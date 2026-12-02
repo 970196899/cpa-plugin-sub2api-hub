@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sub2API 额度监控</title>
+  <title>Sub2API Hub</title>
   <script>
     (() => {
       const resolveTheme = () => {
@@ -80,7 +80,7 @@
   <section id="loginView" class="login hidden">
     <div class="login-shell">
       <div class="login-intro">
-        <div><div class="login-eyebrow" data-i18n="login.eyebrow">Sub2API management center</div><h1 data-i18n="title">Sub2API 额度监控</h1><p data-i18n="login.description">集中查看余额、额度、用量和计费信息，所有凭据只保留在当前浏览器中。</p></div>
+        <div><div class="login-eyebrow" data-i18n="login.eyebrow">Sub2API management center</div><h1 data-i18n="title">Sub2API Hub</h1><p data-i18n="login.description">集中查看余额、额度、用量和计费信息，所有凭据只保留在当前浏览器中。</p></div>
         <div class="login-note" data-i18n="login.secureNote">管理 Key 仅用于访问 CPA 管理接口</div>
       </div>
       <form id="loginForm" class="login-panel" autocomplete="off">
@@ -107,7 +107,7 @@
 
   <section id="appView" class="app hidden">
     <header class="topbar">
-      <div class="brand" data-i18n="title">Sub2API 额度监控</div>
+      <div class="brand" data-i18n="title">Sub2API Hub</div>
       <div class="top-actions"><span id="version" class="version"></span><button id="logoutButton" class="btn" type="button" data-i18n="login.logout">退出并忘记 Key</button></div>
     </header>
     <main>
@@ -204,7 +204,7 @@
   <script id="translations" type="application/json">
   {
     "zh-CN": {
-      "title": "Sub2API 额度监控",
+      "title": "Sub2API Hub",
       "boot.checking": "正在检查访问状态",
       "boot.subtitle": "安全连接到管理中心",
       "login.prompt": "请输入 Management Key",
@@ -447,7 +447,7 @@
       "error.autoLogin": "自动登录失败"
     },
     "zh-TW": {
-      "title": "Sub2API 額度監控",
+      "title": "Sub2API Hub",
       "boot.checking": "正在檢查存取狀態",
       "boot.subtitle": "安全連線到管理中心",
       "login.prompt": "請輸入 Management Key",
@@ -690,7 +690,7 @@
       "error.autoLogin": "自動登入失敗"
     },
     "en": {
-      "title": "Sub2API Quota Monitor",
+      "title": "Sub2API Hub",
       "boot.checking": "Checking access",
       "boot.subtitle": "Connecting securely to the Management Center",
       "login.prompt": "Enter the Management Key",
@@ -933,7 +933,7 @@
       "error.autoLogin": "Automatic sign-in failed"
     },
     "ru": {
-      "title": "Мониторинг квот Sub2API",
+      "title": "Sub2API Hub",
       "boot.checking": "Проверка доступа",
       "boot.subtitle": "Безопасное подключение к центру управления",
       "login.prompt": "Введите Management Key",
@@ -1180,8 +1180,8 @@
   <script>
   (() => {
     'use strict';
-    const API = '/v0/management/sub2api-balance';
-    const KEY_STORAGE = 'sub2api-balance.management-key';
+    const API = '/v0/management/sub2api-hub';
+    const KEY_STORAGE = 'sub2api-hub.management-key';
     const KEY_STORAGE_VERSION = 1;
     const LANGUAGE_STORAGE = 'cli-proxy-language';
     const I18N = JSON.parse(document.getElementById('translations').textContent);
@@ -1411,8 +1411,515 @@
       return {key:stored.key,expiresAt};
     }
 
+    // @provider-name-helpers:start
+    const CONFIG_API_KEYS_MAP = {
+      'openai-compatibility': 'openai-compatibility',
+      'claude-api-key': 'claude',
+      'codex-api-key': 'codex',
+      'gemini-api-key': 'gemini',
+      'interactions-api-key': 'interactions',
+      'xai-api-key': 'xai',
+      'vertex-api-key': 'vertex'
+    };
+
+    function normalizeLookupBaseURL(raw) {
+      const trimmed = String(raw || '').trim();
+      if (!trimmed) return '';
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.origin.toLowerCase() + parsed.pathname.replace(/\/+$/, '') + parsed.search;
+      } catch {
+        return trimmed.replace(/\/+$/, '');
+      }
+    }
+
+    function readAuthIndex(obj) {
+      return String(obj?.['auth-index'] ?? obj?.auth_index ?? '').trim();
+    }
+
+    function readConfigBaseURL(obj) {
+      return String(obj?.['base-url'] ?? obj?.base_url ?? '').trim();
+    }
+
+    function readConfigAPIKey(obj) {
+      return String(obj?.['api-key'] ?? obj?.api_key ?? '').trim();
+    }
+
+    function pushIndexRecord(map, key, record) {
+      if (!key) return;
+      let list = map.get(key);
+      if (!list) {
+        list = [];
+        map.set(key, list);
+      }
+      list.push(record);
+    }
+
+    function consumeFirstAvailable(map, key) {
+      if (!key) return '';
+      const list = map.get(key);
+      if (!list || !list.length) return '';
+      for (const record of list) {
+        if (!record.consumed) {
+          record.consumed = true;
+          return record.name;
+        }
+      }
+      return '';
+    }
+
+    function buildConfigNameIndex(configData) {
+      const byAuthIndex = new Map();
+      const byFallback = new Map();
+      const apiKeys = configData?.['api-keys'];
+      if (!apiKeys || typeof apiKeys !== 'object') {
+        return { byAuthIndex, byFallback };
+      }
+      for (const [sourceType, configKey] of Object.entries(CONFIG_API_KEYS_MAP)) {
+        const groups = apiKeys[configKey];
+        if (!Array.isArray(groups)) continue;
+        for (const group of groups) {
+          if (!group || typeof group !== 'object') continue;
+          const groupName = String(group.name || '').trim();
+          if (!groupName) continue;
+          const groupBaseURL = readConfigBaseURL(group);
+          const groupAuthIndex = readAuthIndex(group);
+          let rawEntries = [];
+          if (Array.isArray(group.keys)) {
+            rawEntries = group.keys;
+          } else if (Array.isArray(group['api-key-entries'])) {
+            rawEntries = group['api-key-entries'];
+          } else if (Array.isArray(group['api-keys'])) {
+            rawEntries = group['api-keys'].map(item => (typeof item === 'string' ? { 'api-key': item } : (item || {})));
+          } else if (readConfigAPIKey(group)) {
+            rawEntries = [group];
+          }
+          const validEntries = [];
+          for (const entry of rawEntries) {
+            if (!entry || typeof entry !== 'object') continue;
+            const effectiveBaseURL = readConfigBaseURL(entry) || groupBaseURL;
+            const apiKey = readConfigAPIKey(entry);
+            if (!effectiveBaseURL || !apiKey) continue;
+            validEntries.push({ entry, effectiveBaseURL, apiKey });
+          }
+          const multi = validEntries.length > 1;
+          validEntries.forEach((item, validIndex) => {
+            const displayName = multi ? `${groupName} #${validIndex + 1}` : groupName;
+            const record = { name: displayName, consumed: false };
+            const authIndex = readAuthIndex(item.entry) || (!multi ? groupAuthIndex : '');
+            if (authIndex) {
+              pushIndexRecord(byAuthIndex, `${sourceType}\u0000${authIndex}`, record);
+            }
+            const fallbackKey = `${sourceType}\u0000${normalizeLookupBaseURL(item.effectiveBaseURL)}\u0000${item.apiKey}`;
+            pushIndexRecord(byFallback, fallbackKey, record);
+          });
+        }
+      }
+      return { byAuthIndex, byFallback };
+    }
+
+    function resolveCandidateNames(candidatesList, configIndex) {
+      if (!Array.isArray(candidatesList) || !configIndex) return candidatesList;
+      const matched = new Array(candidatesList.length).fill('');
+      // Pass 1: exact match by sourceType + authIndex (marks shared record consumed)
+      candidatesList.forEach((candidate, idx) => {
+        if (!candidate || candidate.missing) return;
+        const authIndex = String(candidate.authIndex || '').trim();
+        if (!authIndex) return;
+        const name = consumeFirstAvailable(configIndex.byAuthIndex, `${candidate.sourceType}\u0000${authIndex}`);
+        if (name) matched[idx] = name;
+      });
+      // Pass 2: fallback match by sourceType + normalized(baseURL) + apiKey (skips consumed records)
+      candidatesList.forEach((candidate, idx) => {
+        if (!candidate || candidate.missing || matched[idx]) return;
+        const fallbackKey = `${candidate.sourceType}\u0000${normalizeLookupBaseURL(candidate.baseURL)}\u0000${candidate.apiKey}`;
+        const name = consumeFirstAvailable(configIndex.byFallback, fallbackKey);
+        if (name) matched[idx] = name;
+      });
+      candidatesList.forEach((candidate, idx) => {
+        if (!candidate || candidate.missing) return;
+        const resolved = matched[idx];
+        if (resolved) {
+          candidate.name = resolved;
+          candidate.nameTemplate = '';
+          candidate.hasExplicitName = true;
+        }
+      });
+      return candidatesList;
+    }
+
+    function applyConfigNamesToCandidates(candidatesList, configIndex, locale, localizeCandidate) {
+      if (!Array.isArray(candidatesList)) return false;
+      const beforeOrder = candidatesList.map(candidate => candidate ? `${candidate.sourceType}\u0000${candidate.sourceRef}\u0000${candidate.name}` : '');
+      candidatesList.forEach(candidate => {
+        if (!candidate || candidate.missing) return;
+        if (candidate.defaultNameTemplate && !candidate.hasExplicitName) {
+          candidate.nameTemplate = candidate.defaultNameTemplate;
+          if (typeof localizeCandidate === 'function') {
+            localizeCandidate(candidate);
+          }
+        }
+      });
+      resolveCandidateNames(candidatesList, configIndex);
+      candidatesList.sort((left, right) => left.name.localeCompare(right.name, locale || 'zh-CN'));
+      const afterOrder = candidatesList.map(candidate => candidate ? `${candidate.sourceType}\u0000${candidate.sourceRef}\u0000${candidate.name}` : '');
+      return beforeOrder.length !== afterOrder.length || beforeOrder.some((entry, idx) => entry !== afterOrder[idx]);
+    }
+
+    function collectProviderNameUpdates(candidatesList, configAvailable) {
+      const updates = [];
+      if (!Array.isArray(candidatesList)) return updates;
+      const seen = new Set();
+      for (const candidate of candidatesList) {
+        if (!candidate || candidate.missing || !candidate.saved || !candidate.saved.id) continue;
+        if (!configAvailable && !candidate.hasExplicitName) continue;
+        const nextName = String(candidate.name || '').trim();
+        if (!nextName || nextName === candidate.saved.name) continue;
+        if (seen.has(candidate.saved.id)) continue;
+        seen.add(candidate.saved.id);
+        updates.push({ id: candidate.saved.id, name: nextName, expected_name: String(candidate.saved.name || '').trim() });
+      }
+      return updates;
+    }
+
+    function mergePendingNameOverrides(providers, overrides) {
+      if (!Array.isArray(providers)) return [];
+      if (!overrides || overrides.size === 0) return providers;
+      return providers.map(provider => {
+        const nextName = overrides.get(provider.id);
+        return nextName && nextName !== provider.name ? { ...provider, name: nextName } : provider;
+      });
+    }
+
+    function createProviderNameCoordinator(deps) {
+      const AbortControllerCtor = deps.AbortControllerCtor || AbortController;
+      const pendingNameOverrides = new Map();
+      const pendingExpectedNames = new Map();
+      let candidateLoadGeneration = 0;
+      let configAbortController = null;
+      let hasLoadedConfig = false;
+      let providerStateVersion = 0;
+      let activeNameSyncToken = 0;
+      let nameSyncSeq = 0;
+
+      function resetSession() {
+        candidateLoadGeneration++;
+        providerStateVersion++;
+        nameSyncSeq++;
+        activeNameSyncToken = 0;
+        if (configAbortController) {
+          try { configAbortController.abort(); } catch {}
+          configAbortController = null;
+        }
+        hasLoadedConfig = false;
+        pendingNameOverrides.clear();
+        pendingExpectedNames.clear();
+      }
+
+      function queueUpdates(updates) {
+        if (!Array.isArray(updates) || !updates.length) return;
+        for (const item of updates) {
+          if (item && item.id && item.name) {
+            pendingNameOverrides.set(item.id, item.name);
+            if (typeof item.expected_name === 'string' && item.expected_name) {
+              pendingExpectedNames.set(item.id, item.expected_name);
+            }
+          }
+        }
+        const curState = deps.getState();
+        if (curState && Array.isArray(curState.providers)) {
+          curState.providers = mergePendingNameOverrides(curState.providers, pendingNameOverrides);
+        }
+      }
+
+      async function syncPendingProviderNames(expectedGeneration = candidateLoadGeneration) {
+        if (!deps.isLoggedIn() || expectedGeneration !== candidateLoadGeneration || deps.isMutating() || activeNameSyncToken !== 0 || pendingNameOverrides.size === 0) {
+          return false;
+        }
+        const token = ++nameSyncSeq;
+        activeNameSyncToken = token;
+        let succeeded = false;
+        let hasNewerPending = false;
+        try {
+          const updates = [...pendingNameOverrides.entries()].map(([id, name]) => {
+            const expectedName = pendingExpectedNames.get(id);
+            return expectedName ? { id, name, expected_name: expectedName } : { id, name };
+          });
+          if (!updates.length) return false;
+          const sentById = new Map(updates.map(item => [item.id, item.name]));
+          const response = await deps.authFetch(deps.apiPrefix + '/providers/names', {
+            method: 'POST',
+            body: JSON.stringify({ updates })
+          });
+          if (!deps.isLoggedIn() || expectedGeneration !== candidateLoadGeneration || activeNameSyncToken !== token) {
+            return false;
+          }
+          providerStateVersion++;
+          const confirmedById = new Map((response?.providers || []).map(provider => [provider.id, provider.name]));
+          for (const [id, sentName] of sentById.entries()) {
+            const confirmedName = confirmedById.get(id);
+            if (confirmedName === sentName && pendingNameOverrides.get(id) === sentName) {
+              pendingNameOverrides.delete(id);
+              pendingExpectedNames.delete(id);
+            } else if (confirmedName && pendingNameOverrides.has(id)) {
+              pendingExpectedNames.set(id, confirmedName);
+            }
+          }
+          const curState = deps.getState();
+          if (curState && Array.isArray(curState.providers)) {
+            curState.providers = curState.providers.map(provider => {
+              const nextName = pendingNameOverrides.get(provider.id) ?? confirmedById.get(provider.id);
+              return nextName && nextName !== provider.name ? { ...provider, name: nextName } : provider;
+            });
+          }
+          const curCandidates = deps.getCandidates();
+          if (Array.isArray(curCandidates)) {
+            curCandidates.forEach(candidate => {
+              if (candidate.saved && confirmedById.has(candidate.saved.id)) {
+                candidate.saved = { ...candidate.saved, name: confirmedById.get(candidate.saved.id) };
+              }
+            });
+          }
+          succeeded = true;
+          hasNewerPending = [...pendingNameOverrides.entries()].some(([id, name]) => sentById.get(id) !== name);
+          deps.onNamesUpdated?.();
+          return true;
+        } catch {
+          return false;
+        } finally {
+          if (activeNameSyncToken === token) {
+            activeNameSyncToken = 0;
+          }
+          if (succeeded && hasNewerPending && expectedGeneration === candidateLoadGeneration && deps.isLoggedIn() && !deps.isMutating()) {
+            void syncPendingProviderNames(expectedGeneration);
+          }
+        }
+      }
+
+      async function loadCandidates() {
+        const gen = ++candidateLoadGeneration;
+        hasLoadedConfig = false;
+        if (configAbortController) {
+          try { configAbortController.abort(); } catch {}
+        }
+        const controller = new AbortControllerCtor();
+        configAbortController = controller;
+        const { signal } = controller;
+
+        const configPromise = Promise.resolve()
+          .then(() => deps.authFetch('/v8/management/config', { signal }))
+          .catch(() => null);
+
+        const stored = new Map((deps.getState()?.providers || []).map(provider => [deps.sourceKey(provider), provider]));
+        const results = await Promise.allSettled(deps.sources.map(async source => {
+          const data = await deps.authFetch(source.endpoint);
+          return deps.normalizeSource(source, data?.[source.root] || []);
+        }));
+
+        if (signal.aborted || gen !== candidateLoadGeneration || !deps.isLoggedIn()) {
+          return { configPromise: Promise.resolve(false), aborted: true };
+        }
+
+        const next = [];
+        let failed = 0;
+        results.forEach(result => {
+          if (result.status === 'fulfilled') next.push(...result.value);
+          else failed++;
+        });
+        next.forEach(candidate => {
+          const saved = stored.get(deps.sourceKey(candidate));
+          if (!saved) return;
+          candidate.saved = saved;
+          candidate.selected = true;
+          if (!candidate.hasExplicitName && saved.name) {
+            candidate.name = saved.name;
+            candidate.nameTemplate = '';
+          }
+          stored.delete(deps.sourceKey(candidate));
+        });
+        for (const saved of stored.values()) {
+          next.push({
+            sourceType: saved.source_type,
+            sourceRef: saved.source_ref,
+            name: saved.name,
+            baseURL: saved.base_url,
+            apiKey: '',
+            keyHint: saved.key_hint,
+            saved,
+            selected: true,
+            missing: true
+          });
+        }
+        const lang = deps.getLanguage();
+        next.sort((left, right) => left.name.localeCompare(right.name, lang));
+        deps.setCandidates(next);
+        deps.onCandidatesLoaded?.(failed);
+
+        const explicitUpdates = collectProviderNameUpdates(next, false);
+        if (explicitUpdates.length > 0) {
+          queueUpdates(explicitUpdates);
+          deps.onNamesUpdated?.();
+        }
+        if (pendingNameOverrides.size > 0 && !deps.isMutating()) {
+          void syncPendingProviderNames(gen);
+        }
+
+        const appliedPromise = configPromise.then(configData => {
+          if (signal.aborted || gen !== candidateLoadGeneration || !deps.isLoggedIn() || !configData) {
+            return false;
+          }
+          hasLoadedConfig = true;
+          const curCandidates = deps.getCandidates();
+          const changed = applyConfigNamesToCandidates(curCandidates, buildConfigNameIndex(configData), deps.getLanguage(), deps.localizeCandidate);
+          const updates = collectProviderNameUpdates(curCandidates, true);
+          if (updates.length > 0) {
+            queueUpdates(updates);
+          }
+          if (changed || updates.length > 0) {
+            deps.onNamesUpdated?.();
+          }
+          if (pendingNameOverrides.size > 0 && !deps.isMutating()) {
+            return syncPendingProviderNames(gen);
+          }
+          return true;
+        });
+
+        return { configPromise: appliedPromise, aborted: false };
+      }
+
+      function beforeProvidersMutation() {
+        providerStateVersion++;
+      }
+
+      function afterProvidersMutation() {
+        providerStateVersion++;
+        const curState = deps.getState();
+        const rawProviders = Array.isArray(curState?.providers) ? curState.providers : [];
+        const validIDs = new Set(rawProviders.map(provider => provider.id));
+        for (const id of [...pendingNameOverrides.keys()]) {
+          if (!validIDs.has(id)) {
+            pendingNameOverrides.delete(id);
+            pendingExpectedNames.delete(id);
+          }
+        }
+        const updates = collectProviderNameUpdates(deps.getCandidates(), hasLoadedConfig);
+        if (updates.length > 0) {
+          for (const item of updates) {
+            pendingNameOverrides.set(item.id, item.name);
+            if (item.expected_name) pendingExpectedNames.set(item.id, item.expected_name);
+          }
+        }
+        if (curState) {
+          curState.providers = mergePendingNameOverrides(rawProviders, pendingNameOverrides);
+        }
+      }
+
+      function flushPendingSync() {
+        if (pendingNameOverrides.size > 0) {
+          void syncPendingProviderNames(candidateLoadGeneration);
+        }
+      }
+
+      function captureStateVersion() {
+        return providerStateVersion;
+      }
+
+      function bumpStateVersion() {
+        return ++providerStateVersion;
+      }
+
+      function applyPolledState(nextState, reqVersion) {
+        if (!deps.isLoggedIn() || reqVersion !== providerStateVersion || deps.isMutating()) {
+          return false;
+        }
+        const rawProviders = Array.isArray(nextState?.providers) ? nextState.providers : [];
+        deps.setState({ ...nextState, providers: rawProviders });
+        deps.syncCandidatesFromState();
+        const driftUpdates = collectProviderNameUpdates(deps.getCandidates(), hasLoadedConfig);
+        if (driftUpdates.length > 0) {
+          for (const item of driftUpdates) {
+            pendingNameOverrides.set(item.id, item.name);
+            if (item.expected_name) pendingExpectedNames.set(item.id, item.expected_name);
+          }
+        }
+        const curState = deps.getState();
+        if (curState) {
+          curState.providers = mergePendingNameOverrides(rawProviders, pendingNameOverrides);
+        }
+        deps.onStateReloaded?.();
+        if (pendingNameOverrides.size > 0 && activeNameSyncToken === 0 && !deps.isMutating()) {
+          void syncPendingProviderNames(candidateLoadGeneration);
+        }
+        return true;
+      }
+
+      function applyStateSnapshot(nextState, reqVersion) {
+        if (!deps.isLoggedIn() || reqVersion !== providerStateVersion) {
+          return false;
+        }
+        const rawProviders = Array.isArray(nextState?.providers) ? nextState.providers : [];
+        deps.setState({ ...nextState, providers: mergePendingNameOverrides(rawProviders, pendingNameOverrides) });
+        return true;
+      }
+
+      function getDebugState() {
+        return {
+          pendingNameOverrides,
+          candidateLoadGeneration,
+          hasLoadedConfig,
+          providerStateVersion,
+          activeNameSyncToken,
+          nameSyncSeq
+        };
+      }
+
+      return {
+        resetSession,
+        queueUpdates,
+        syncPendingProviderNames,
+        loadCandidates,
+        beforeProvidersMutation,
+        afterProvidersMutation,
+        flushPendingSync,
+        captureStateVersion,
+        bumpStateVersion,
+        applyPolledState,
+        applyStateSnapshot,
+        getDebugState
+      };
+    }
+    // @provider-name-helpers:end
+
+    const nameCoordinator = createProviderNameCoordinator({
+      isLoggedIn: () => Boolean(managementKey),
+      isMutating: () => Boolean(providerMutationRunning),
+      getState: () => state,
+      setState: next => { state = next; },
+      getCandidates: () => candidates,
+      setCandidates: next => { candidates = next; },
+      getLanguage: () => language,
+      authFetch,
+      apiPrefix: API,
+      sources: SOURCES,
+      normalizeSource,
+      syncCandidatesFromState,
+      localizeCandidate,
+      sourceKey,
+      onCandidatesLoaded: failed => {
+        sourceFailures = failed;
+        renderSourceSummary();
+      },
+      onNamesUpdated: () => {
+        if (!state) return;
+        renderProviderConfig();
+        renderMonitor();
+        syncCleanupProviderLabels();
+      }
+    });
+
     async function login(key, remember, expiresAt) {
       if (!key) throw new Error(t('error.enterManagementKey'));
+      nameCoordinator.resetSession();
       managementKey = key;
       activeKeyExpiresAt = remember ? expiresAt : undefined;
       state = await authFetch(API + '/state');
@@ -1431,6 +1938,7 @@
     }
 
     function showLogin(message = '') {
+      nameCoordinator.resetSession();
       managementKey = '';
       state = null;
       candidates = [];
@@ -1459,45 +1967,24 @@
     }
 
     async function loadCandidates() {
-      const stored = new Map((state?.providers || []).map(provider => [sourceKey(provider),provider]));
-      const results = await Promise.allSettled(SOURCES.map(async source => {
-        const data = await authFetch(source.endpoint);
-        return normalizeSource(source, data?.[source.root] || []);
-      }));
-      const next = [];
-      let failed = 0;
-      results.forEach(result => {
-        if (result.status === 'fulfilled') next.push(...result.value);
-        else failed++;
-      });
-      next.forEach(candidate => {
-        const saved = stored.get(sourceKey(candidate));
-        if (!saved) return;
-        candidate.saved = saved;
-        candidate.selected = true;
-        stored.delete(sourceKey(candidate));
-      });
-      for (const saved of stored.values()) {
-        next.push({sourceType:saved.source_type,sourceRef:saved.source_ref,name:saved.name,baseURL:saved.base_url,apiKey:'',keyHint:saved.key_hint,saved,selected:true,missing:true});
-      }
-      candidates = next.sort((left,right) => left.name.localeCompare(right.name,language));
-      sourceFailures = failed;
-      renderSourceSummary();
+      await nameCoordinator.loadCandidates();
     }
 
     function renderSourceSummary() {
       el('sourceSummary').textContent = t('source.summary',{count:candidates.length}) + (sourceFailures ? t('source.failed',{count:sourceFailures}) : '');
     }
 
+    function localizeCandidate(candidate) {
+      if (candidate.nameTemplate === 'openai') {
+        candidate.name = t('provider.defaultOpenAI',{index:candidate.nameIndex}) + (candidate.nameSuffix || '');
+      } else if (candidate.nameTemplate === 'source') {
+        const label = sourceLabel(candidate.sourceType);
+        candidate.name = candidate.namePart ? `${label} · ${candidate.namePart}` : t('provider.defaultName',{source:label,index:candidate.nameIndex});
+      }
+    }
+
     function localizeCandidateNames() {
-      candidates.forEach(candidate => {
-        if (candidate.nameTemplate === 'openai') {
-          candidate.name = t('provider.defaultOpenAI',{index:candidate.nameIndex}) + candidate.nameSuffix;
-        } else if (candidate.nameTemplate === 'source') {
-          const label = sourceLabel(candidate.sourceType);
-          candidate.name = candidate.namePart ? `${label} · ${candidate.namePart}` : t('provider.defaultName',{source:label,index:candidate.nameIndex});
-        }
-      });
+      candidates.forEach(localizeCandidate);
       candidates.sort((left,right) => left.name.localeCompare(right.name,language));
     }
 
@@ -1509,14 +1996,15 @@
           const baseURL = String(provider['base-url'] || '').trim();
           let entries = Array.isArray(provider['api-key-entries']) ? provider['api-key-entries'] : [];
           if (!entries.length && Array.isArray(provider['api-keys'])) entries = provider['api-keys'].map(key => ({'api-key':key}));
-          entries.forEach((entry, keyIndex) => {
+          const validEntries = entries.filter(entry => Boolean(baseURL && String(entry?.['api-key'] || '').trim()));
+          validEntries.forEach((entry, keyIndex) => {
             const apiKey = String(entry['api-key'] || '').trim();
-            if (!baseURL || !apiKey) return;
             const configuredName = String(provider.name || '').trim();
-            const nameSuffix = entries.length > 1 ? ` #${keyIndex + 1}` : '';
+            const nameSuffix = validEntries.length > 1 ? ` #${keyIndex + 1}` : '';
             const name = (configuredName || t('provider.defaultOpenAI',{index:providerIndex + 1})) + nameSuffix;
-            const ref = String(entry['auth-index'] || `${providerIndex}:${keyIndex}:${baseURL}:${apiKey.slice(-4)}`);
-            out.push({sourceType:source.type,sourceRef:ref,name,baseURL,apiKey,keyHint:maskKey(apiKey),selected:false,saved:null,nameTemplate:configuredName ? '' : 'openai',nameIndex:providerIndex + 1,nameSuffix});
+            const authIndex = readAuthIndex(entry);
+            const ref = String(authIndex || `${providerIndex}:${keyIndex}:${baseURL}:${apiKey.slice(-4)}`);
+            out.push({sourceType:source.type,sourceRef:ref,authIndex,name,baseURL,apiKey,keyHint:maskKey(apiKey),selected:false,saved:null,hasExplicitName:Boolean(configuredName),nameTemplate:configuredName ? '' : 'openai',defaultNameTemplate:configuredName ? '' : 'openai',nameIndex:providerIndex + 1,nameSuffix});
           });
         });
         return out;
@@ -1528,8 +2016,9 @@
         const namePart = String(item.prefix || '').trim();
         const label = sourceLabel(source.type);
         const name = namePart ? `${label} · ${namePart}` : t('provider.defaultName',{source:label,index:index + 1});
-        const ref = String(item['auth-index'] || `${index}:${baseURL}:${apiKey.slice(-4)}`);
-        out.push({sourceType:source.type,sourceRef:ref,name,baseURL,apiKey,keyHint:maskKey(apiKey),selected:false,saved:null,nameTemplate:'source',nameIndex:index + 1,namePart});
+        const authIndex = readAuthIndex(item);
+        const ref = String(authIndex || `${index}:${baseURL}:${apiKey.slice(-4)}`);
+        out.push({sourceType:source.type,sourceRef:ref,authIndex,name,baseURL,apiKey,keyHint:maskKey(apiKey),selected:false,saved:null,hasExplicitName:false,nameTemplate:'source',defaultNameTemplate:'source',nameIndex:index + 1,namePart});
       });
       return out;
     }
@@ -1582,20 +2071,43 @@
 
     function renderProviderConfig() {
       const rows = el('configRows');
+      const proxyDrafts = new Map();
+      let focusedKey = '';
+      let selectionStart = null;
+      let selectionEnd = null;
+      rows.querySelectorAll('.provider-proxy').forEach(input => {
+        const key = input.dataset.sourceKey || '';
+        if (!key) return;
+        if (input.value) proxyDrafts.set(key, input.value);
+        if (document.activeElement === input) {
+          focusedKey = key;
+          selectionStart = input.selectionStart;
+          selectionEnd = input.selectionEnd;
+        }
+      });
       rows.innerHTML = '';
       el('configEmpty').classList.toggle('hidden', candidates.length > 0);
       candidates.forEach((candidate,index) => {
         const selected = Boolean(candidate.selected);
         const busy = providerMutationRunning || Boolean(state.active_batch);
+        const key = encodeURIComponent(sourceKey(candidate));
         const row = document.createElement('tr');
         row.innerHTML = `
           <td class="select-cell"><input class="provider-select" data-index="${index}" type="checkbox" aria-label="${escapeHTML(t('config.monitorAria',{name:candidate.name}))}" ${selected ? 'checked' : ''} ${busy ? 'disabled' : ''}></td>
           <td><div class="provider-name">${escapeHTML(candidate.name)}</div><span class="type-tag">${escapeHTML(sourceLabel(candidate.sourceType))}${candidate.missing ? escapeHTML(t('config.missingCPA')) : ''}</span></td>
           <td class="base-url">${escapeHTML(candidate.baseURL)}</td>
           <td class="key-hint">${escapeHTML(candidate.keyHint)}</td>
-          <td class="proxy-cell"><div class="proxy-input-row"><input class="provider-proxy" data-index="${index}" type="password" autocomplete="off" placeholder="${escapeHTML(candidate.saved?.proxy_configured ? t('settings.configured',{hint:candidate.saved.proxy_hint}) : t('config.inheritProxy'))}" ${selected && !busy ? '' : 'disabled'}><button class="btn btn-small provider-proxy-save" data-index="${index}" type="button" ${selected && !busy ? '' : 'disabled'}>${escapeHTML(t('config.saveProxy'))}</button><button class="btn btn-small btn-danger provider-proxy-clear" data-index="${index}" type="button" ${selected && candidate.saved?.proxy_configured && !busy ? '' : 'disabled'}>${escapeHTML(t('config.clearDedicatedProxy'))}</button></div></td>
+          <td class="proxy-cell"><div class="proxy-input-row"><input class="provider-proxy" data-index="${index}" data-source-key="${escapeHTML(key)}" type="password" autocomplete="off" placeholder="${escapeHTML(candidate.saved?.proxy_configured ? t('settings.configured',{hint:candidate.saved.proxy_hint}) : t('config.inheritProxy'))}" ${selected && !busy ? '' : 'disabled'}><button class="btn btn-small provider-proxy-save" data-index="${index}" type="button" ${selected && !busy ? '' : 'disabled'}>${escapeHTML(t('config.saveProxy'))}</button><button class="btn btn-small btn-danger provider-proxy-clear" data-index="${index}" type="button" ${selected && candidate.saved?.proxy_configured && !busy ? '' : 'disabled'}>${escapeHTML(t('config.clearDedicatedProxy'))}</button></div></td>
           <td class="monitor-state">${selected ? `<span class="status-pill ok">${escapeHTML(t('config.monitored'))}</span>` : `<span class="status-pill">${escapeHTML(t('config.unmonitored'))}</span>`}</td>`;
+        const proxyInput = row.querySelector('.provider-proxy');
+        if (proxyInput && proxyDrafts.has(key)) proxyInput.value = proxyDrafts.get(key);
         rows.appendChild(row);
+        if (proxyInput && focusedKey && focusedKey === key && !proxyInput.disabled) {
+          proxyInput.focus();
+          if (selectionStart !== null && selectionEnd !== null) {
+            try { proxyInput.setSelectionRange(selectionStart, selectionEnd); } catch {}
+          }
+        }
       });
       document.querySelectorAll('.provider-select').forEach(input => input.addEventListener('change', handleProviderToggle));
       document.querySelectorAll('.provider-proxy-save').forEach(button => button.addEventListener('click', () => runAction(button, () => saveProviderProxy(Number(button.dataset.index)))));
@@ -1747,6 +2259,17 @@
         </div>
         <p class="cleanup-note">${escapeHTML(t('cleanup.note'))}</p>
       </section>`;
+    }
+
+    function syncCleanupProviderLabels() {
+      const container = el('cleanupPageContent');
+      if (!container || !state?.providers) return;
+      const nameByID = new Map(state.providers.map(provider => [provider.id, provider.name]));
+      container.querySelectorAll('.cleanup-manual-provider, .cleanup-auto-provider').forEach(input => {
+        const nextName = nameByID.get(input.value);
+        const labelSpan = input.nextElementSibling;
+        if (nextName && labelSpan) labelSpan.textContent = nextName;
+      });
     }
 
     function renderCleanupPage() {
@@ -2043,9 +2566,11 @@
     }
 
     async function persistSelectedProviders(proxyOverrides = new Map()) {
+      nameCoordinator.beforeProvidersMutation();
       const response = await authFetch(API + '/providers',{method:'PUT',body:JSON.stringify({providers:selectedProviderPayloads(proxyOverrides)})});
       state.providers = response.providers || [];
       syncCandidatesFromState();
+      nameCoordinator.afterProvidersMutation();
       renderProviderConfig();
       renderMonitor();
     }
@@ -2071,6 +2596,7 @@
       } finally {
         providerMutationRunning = false;
         renderProviderConfig();
+        nameCoordinator.flushPendingSync();
       }
     }
 
@@ -2087,6 +2613,7 @@
       } finally {
         providerMutationRunning = false;
         renderProviderConfig();
+        nameCoordinator.flushPendingSync();
       }
     }
 
@@ -2100,6 +2627,7 @@
       } finally {
         providerMutationRunning = false;
         renderProviderConfig();
+        nameCoordinator.flushPendingSync();
       }
     }
 
@@ -2115,8 +2643,9 @@
 
     async function reloadState(renderConfig = false) {
       const batchWasActive = Boolean(state.active_batch);
-      state = await authFetch(API + '/state');
-      syncCandidatesFromState();
+      const reqVersion = nameCoordinator.captureStateVersion();
+      const nextState = await authFetch(API + '/state');
+      if (!nameCoordinator.applyPolledState(nextState, reqVersion)) return;
       el('version').textContent = 'v' + state.version;
       el('dataDir').textContent = t('footer.dataDir',{path:state.data_dir});
       renderMonitor();
@@ -2126,7 +2655,9 @@
     }
 
     async function reloadEverything() {
-      state = await authFetch(API + '/state');
+      const reqVersion = nameCoordinator.bumpStateVersion();
+      const nextState = await authFetch(API + '/state');
+      if (!nameCoordinator.applyStateSnapshot(nextState, reqVersion)) return;
       await loadCandidates();
       renderAll();
       toast(t('message.reloadedCPA'));

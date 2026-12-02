@@ -13,8 +13,8 @@ import (
 
 func TestPackageLibraryWritesOneRootEntryAndChecksum(t *testing.T) {
 	directory := t.TempDir()
-	libraryPath := filepath.Join(directory, "sub2api-balance.so")
-	archivePath := filepath.Join(directory, "sub2api-balance_0.1.0_linux_amd64.zip")
+	libraryPath := filepath.Join(directory, "sub2api-hub.so")
+	archivePath := filepath.Join(directory, "sub2api-hub_0.3.3.1_linux_amd64.zip")
 	checksumPath := archivePath + ".sha256"
 	if err := os.WriteFile(libraryPath, []byte("plugin-binary"), 0o644); err != nil {
 		t.Fatalf("write library: %v", err)
@@ -32,7 +32,7 @@ func TestPackageLibraryWritesOneRootEntryAndChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open archive: %v", err)
 	}
-	if len(reader.File) != 1 || reader.File[0].Name != "sub2api-balance.so" {
+	if len(reader.File) != 1 || reader.File[0].Name != "sub2api-hub.so" {
 		t.Fatalf("zip entries = %+v", reader.File)
 	}
 	if reader.File[0].FileInfo().Mode().Perm() != 0o755 {

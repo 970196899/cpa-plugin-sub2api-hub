@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 env:
-  PLUGIN_NAME: sub2api-balance
+  PLUGIN_NAME: sub2api-hub
 
 jobs:
   test:
@@ -28,6 +28,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
 
       - name: Test
         run: make test

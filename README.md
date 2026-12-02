@@ -1,12 +1,13 @@
-# CPA Sub2API Balance
+# CPA Sub2API Hub
 
 [中文文档](./README_CN.md)
 
-A native [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) plugin that reads static AI providers from the CPA Management API and tracks balances for providers selected as Sub2API instances. It does not modify CPA.
+A native [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) plugin that reads static AI providers from the CPA Management API and tracks balances, quotas, usage, and billing multipliers for providers selected as Sub2API instances. It does not modify CPA and uses an isolated plugin ID (`sub2api-hub`) so it can coexist alongside upstream `sub2api-balance`.
 
 ## Features
 
 - Reads Base URL and API Key entries from seven CPA static provider types.
+- Resolves real provider group names via `GET /v8/management/config` (`api-keys.*`) using `sourceType + auth_index` (falling back to `sourceType + base-url + api-key`), appends `#1` / `#2` suffixes when a group contains multiple active keys, silently degrades on older CPA versions without `/v8/management/config`, and automatically syncs updated display names via `POST /v0/management/sub2api-hub/providers/names`.
 - Lets the user select only the providers backed by Sub2API.
 - Queries `GET <base-url>/v1/usage`, handles wallet, quota-limited, subscription, zero-balance, and unlimited responses, and preserves quota, rate-limit, token, cost, daily-usage, and model statistics.
 - Configures daily-detail days, the model-statistics date range, and the daily-statistics timezone, preserving each probe's query range in history.
@@ -23,14 +24,24 @@ A native [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) plugin that
 
 CPA cannot place plugin-owned cards on its existing home dashboard. Balances are shown on this plugin's own Management Center page.
 
-## Install
+## Plugin Store
 
-Download the archive for the CPA host platform and place the dynamic library in CPA's plugin discovery directory. Keep the library name unchanged because CPA derives the plugin ID from it:
+Add this registry URL in the CLIProxyAPI Plugin Store to install and update **Sub2API Hub** directly:
 
 ```text
-plugins/windows/amd64/sub2api-balance.dll
-plugins/linux/amd64/sub2api-balance.so
-plugins/darwin/arm64/sub2api-balance.dylib
+https://raw.githubusercontent.com/970196899/cpa-plugin-sub2api-hub/main/registry.json
+```
+
+Because `sub2api-hub` uses its own routes, data directory, database file, and browser storage key, it runs independently without conflicting with the upstream `sub2api-balance` plugin.
+
+## Manual Install
+
+Download the archive for the CPA host platform from [Releases](https://github.com/970196899/cpa-plugin-sub2api-hub/releases) and place the dynamic library in CPA's plugin discovery directory. Keep the library name unchanged because CPA derives the plugin ID from it:
+
+```text
+plugins/windows/amd64/sub2api-hub.dll
+plugins/linux/amd64/sub2api-hub.so
+plugins/darwin/arm64/sub2api-hub.dylib
 ```
 
 Enable the plugin in CPA:
@@ -40,31 +51,31 @@ plugins:
   enabled: true
   dir: "plugins"
   configs:
-    sub2api-balance:
+    sub2api-hub:
       enabled: true
       priority: 1
       data-dir: ""
 ```
 
-Open `Sub2API Balance` from the CPA Management Center plugin menu. Use the CPA Management Key in CPA's built-in Manager, or the Manager Plus Admin Key when the page is opened through CPA Manager Plus. When “Remember Management Key” is selected, the key can be retained for 3, 7, 30, or 90 days, or indefinitely; 7 days is the default. After successful validation, the key and expiration time are stored as plaintext JSON in LocalStorage for the current site origin. Expiration, authentication failure, or “Sign out and forget key” removes the record. Ports `8317` and `8337` have different origins and therefore remember keys independently. This expiration only controls browser storage and does not change the underlying CPA or Manager Plus key lifetime.
+Open `Sub2API Hub` from the CPA Management Center plugin menu. Use the CPA Management Key in CPA's built-in Manager, or the Manager Plus Admin Key when the page is opened through CPA Manager Plus. When “Remember Management Key” is selected, the key can be retained for 3, 7, 30, or 90 days, or indefinitely; 7 days is the default. After successful validation, the key and expiration time are stored as plaintext JSON in LocalStorage for the current site origin. Expiration, authentication failure, or “Sign out and forget key” removes the record. Ports `8317` and `8337` have different origins and therefore remember keys independently. This expiration only controls browser storage and does not change the underlying CPA or Manager Plus key lifetime.
 
 ## Persistence
 
-The plugin exposes a string `data-dir` setting. An empty value preserves the original behavior: it resolves its loaded dynamic-library path with the operating-system module API and uses the adjacent `cpa-plugin-sub2api-balance-data` directory. It never uses the CPA working directory or `os.Executable()`.
+The plugin exposes a string `data-dir` setting. An empty value resolves its loaded dynamic-library path with the operating-system module API and uses the adjacent `cpa-plugin-sub2api-hub-data` directory. It never uses the CPA working directory or `os.Executable()`.
 
 For this library:
 
 ```text
-plugins/windows/amd64/sub2api-balance.dll
+plugins/windows/amd64/sub2api-hub.dll
 ```
 
 the default data directory is beside it:
 
 ```text
-plugins/windows/amd64/cpa-plugin-sub2api-balance-data/
-├── sub2api-balance.db
-├── sub2api-balance.db-wal
-├── sub2api-balance.db-shm
+plugins/windows/amd64/cpa-plugin-sub2api-hub-data/
+├── sub2api-hub.db
+├── sub2api-hub.db-wal
+├── sub2api-hub.db-shm
 └── master.key
 ```
 
@@ -91,31 +102,37 @@ CPA protects these exact routes with its native Management Key middleware:
 The browser sends the key as `Authorization: Bearer <management-key>`. These plugin-owned routes work both directly through CPA's built-in Manager and through the CPA Manager Plus proxy.
 
 ```text
-GET  /v0/management/sub2api-balance/state
-PUT  /v0/management/sub2api-balance/settings
-PUT  /v0/management/sub2api-balance/providers
-POST /v0/management/sub2api-balance/refresh
-GET  /v0/management/sub2api-balance/history
+GET  /v0/management/sub2api-hub/state
+PUT  /v0/management/sub2api-hub/settings
+PUT  /v0/management/sub2api-hub/providers
+POST /v0/management/sub2api-hub/providers/names
+POST /v0/management/sub2api-hub/refresh
+GET  /v0/management/sub2api-hub/history
+POST /v0/management/sub2api-hub/cleanup
 ```
 
 The unauthenticated browser resource only serves the login shell:
 
 ```text
-GET /v0/resource/plugins/sub2api-balance/open
+GET /v0/resource/plugins/sub2api-hub/open
 ```
 
 ## Build and Test
 
-Go 1.26+, CGO, and a C compiler for the target platform are required.
+Go 1.26+, CGO, a C compiler for the target platform, and **Node.js 24+** (for frontend unit tests in `make test`) are required.
 
 ```bash
 make test
 make vet
 make build
-make package VERSION=0.3.0
+make package VERSION=0.3.3.1
 ```
 
 Release archives contain one dynamic library at the zip root and a matching SHA-256 file. Tags matching `v*` trigger GitHub Actions builds for Linux, macOS, Windows, and FreeBSD, followed by a GitHub Release.
+
+## Upstream Attribution
+
+This project is forked from and built upon [wi1shu7/cpa-plugin-sub2api-balance](https://github.com/wi1shu7/cpa-plugin-sub2api-balance) by `wi1shu` (MIT License). Thanks to the upstream author for the original plugin architecture and implementation.
 
 ## License
 

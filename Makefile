@@ -1,5 +1,5 @@
-PLUGIN_NAME ?= sub2api-balance
-VERSION ?= 0.2.0
+PLUGIN_NAME ?= sub2api-hub
+VERSION ?= 0.3.3.1
 BUILD_DIR ?= dist
 GOOS ?= $(shell go env GOOS)
 GOARCH ?= $(shell go env GOARCH)
@@ -27,6 +27,7 @@ build:
 test:
 	go test ./...
 	go test ./.github/scripts
+	node --test ./web/provider_names.test.mjs
 
 vet:
 	go vet ./...

@@ -3,8 +3,9 @@
 /*.dylib
 /*.so
 /*.h
-/cpa-plugin-sub2api-balance-data/
+/cpa-plugin-sub2api-hub-data/
 *.db
 *.db-shm
 *.db-wal
 .DS_Store
+docs/spec-*.md

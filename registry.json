@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "sub2api-hub",
+      "name": "Sub2API Hub",
+      "description": "Sub2API 供应商余额、额度、Token 计费倍率与使用量监控面板插件（基于 CLIProxyAPI Management API，支持真实供应商名称识别与多 Key 自动区分）。",
+      "author": "970196899",
+      "repository": "https://github.com/970196899/cpa-plugin-sub2api-hub",
+      "homepage": "https://github.com/970196899/cpa-plugin-sub2api-hub",
+      "license": "MIT",
+      "tags": [
+        "Management",
+        "Quota",
+        "Balance",
+        "Sub2API"
+      ]
+    }
+  ]
+}

@@ -14,7 +14,7 @@ import (
 )
 
 func TestPluginDataDirUsesDefaultAndConfiguredLocations(t *testing.T) {
-	modulePath := filepath.Join(t.TempDir(), "platform", "sub2api-balance.dll")
+	modulePath := filepath.Join(t.TempDir(), "platform", "sub2api-hub.dll")
 	got, err := pluginDataDir(modulePath, "")
 	if err != nil {
 		t.Fatalf("pluginDataDir() error = %v", err)
@@ -330,6 +330,85 @@ PRAGMA user_version = 1;
 		if errColumn != nil || !found {
 			t.Fatalf("balance_history.%s migration = %v, %v", column, found, errColumn)
 		}
+	}
+}
+
+func TestStoreSyncProviderNamesPreservesSecretsAndHistory(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), dataDirectory)
+	storage, err := openStore(dataDir)
+	if err != nil {
+		t.Fatalf("openStore() error = %v", err)
+	}
+	defer func() { _ = storage.close() }()
+
+	providerProxy := "socks5h://provider-user:provider-pass@127.0.0.1:1080"
+	views, err := storage.replaceProviders(ctx, []ProviderInput{{
+		SourceType: "codex-api-key", SourceRef: "auth-codex-1", Name: "Codex 1",
+		BaseURL: "https://sub2api.example.com", APIKey: "sk-secret-preserve-me", ProxyURL: &providerProxy,
+	}})
+	if err != nil || len(views) != 1 {
+		t.Fatalf("replaceProviders() = %+v, %v", views, err)
+	}
+	providerID := views[0].ID
+	origKeyHint := views[0].KeyHint
+	origProxyHint := views[0].ProxyHint
+
+	now := time.Now().UTC()
+	if err := storage.createBatch(ctx, BatchStatus{
+		ID: "batch-name-sync", Trigger: "manual", Status: "running", StartedAt: now, Total: 1,
+	}); err != nil {
+		t.Fatalf("createBatch() error = %v", err)
+	}
+	remaining := 12.5
+	valid := true
+	if err := storage.saveSnapshot(ctx, BalanceSnapshot{
+		BatchID: "batch-name-sync", ProviderID: providerID, ObservedAt: now,
+		Success: true, Mode: "legacy", IsValid: &valid, PlanName: "Balance",
+		Remaining: &remaining, Unit: "USD",
+	}); err != nil {
+		t.Fatalf("saveSnapshot() error = %v", err)
+	}
+
+	updatedViews, err := storage.syncProviderNames(ctx, []ProviderNameUpdate{
+		{ID: providerID, Name: "MockProvider-Codex #1", ExpectedName: "Codex 1"},
+		{ID: "non-existent-provider-id", Name: "Ignored Name"},
+	})
+	if err != nil {
+		t.Fatalf("syncProviderNames() error = %v", err)
+	}
+	if len(updatedViews) != 1 {
+		t.Fatalf("updatedViews len = %d, want 1", len(updatedViews))
+	}
+	if updatedViews[0].Name != "MockProvider-Codex #1" {
+		t.Fatalf("updated name = %q, want MockProvider-Codex #1", updatedViews[0].Name)
+	}
+
+	// Stale conditional update with outdated ExpectedName must NOT overwrite newer name
+	staleViews, err := storage.syncProviderNames(ctx, []ProviderNameUpdate{
+		{ID: providerID, Name: "Stale-Old-Session-Name", ExpectedName: "Codex 1"},
+	})
+	if err != nil {
+		t.Fatalf("stale syncProviderNames() error = %v", err)
+	}
+	if len(staleViews) != 1 || staleViews[0].Name != "MockProvider-Codex #1" {
+		t.Fatalf("stale update overwrote newer name: got %+v", staleViews)
+	}
+	if updatedViews[0].KeyHint != origKeyHint || updatedViews[0].ProxyHint != origProxyHint || !updatedViews[0].ProxyConfigured {
+		t.Fatalf("hints altered: got %+v", updatedViews[0])
+	}
+
+	secrets, err := storage.providerSecrets(ctx, []string{providerID})
+	if err != nil || len(secrets) != 1 {
+		t.Fatalf("providerSecrets() = %+v, %v", secrets, err)
+	}
+	if secrets[0].APIKey != "sk-secret-preserve-me" || secrets[0].ProxyURL != providerProxy || secrets[0].Name != "MockProvider-Codex #1" {
+		t.Fatalf("secrets altered: got %+v", secrets[0])
+	}
+
+	history, err := storage.history(ctx, providerID, 10, 0)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("history() = %d records, err = %v", len(history), err)
 	}
 }
 

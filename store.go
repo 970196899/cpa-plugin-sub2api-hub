@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	databaseFileName     = "sub2api-balance.db"
+	databaseFileName     = "sub2api-hub.db"
 	timeFormat           = time.RFC3339Nano
 	currentSchemaVersion = 5
 )
@@ -472,6 +472,40 @@ ON CONFLICT(id) DO UPDATE SET
 	}
 	if errCommit := tx.Commit(); errCommit != nil {
 		return nil, fmt.Errorf("commit provider update: %w", errCommit)
+	}
+	return s.providerViews(ctx)
+}
+
+func (s *store) syncProviderNames(ctx context.Context, updates []ProviderNameUpdate) ([]ProviderView, error) {
+	if len(updates) == 0 {
+		return s.providerViews(ctx)
+	}
+	now := time.Now().UTC().Format(timeFormat)
+	tx, errTx := s.db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return nil, fmt.Errorf("begin provider name sync: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, item := range updates {
+		var errExec error
+		if item.ExpectedName != "" {
+			_, errExec = tx.ExecContext(ctx,
+				`UPDATE providers SET name = ?, updated_at = ? WHERE id = ? AND name = ? AND name != ?`,
+				item.Name, now, item.ID, item.ExpectedName, item.Name,
+			)
+		} else {
+			_, errExec = tx.ExecContext(ctx,
+				`UPDATE providers SET name = ?, updated_at = ? WHERE id = ? AND name != ?`,
+				item.Name, now, item.ID, item.Name,
+			)
+		}
+		if errExec != nil {
+			return nil, fmt.Errorf("sync provider name %q: %w", item.ID, errExec)
+		}
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return nil, fmt.Errorf("commit provider name sync: %w", errCommit)
 	}
 	return s.providerViews(ctx)
 }

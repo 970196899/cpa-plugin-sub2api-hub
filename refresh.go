@@ -123,6 +123,42 @@ func (a *application) replaceProviders(ctx context.Context, inputs []ProviderInp
 	return a.store.replaceProviders(ctx, normalized)
 }
 
+func (a *application) syncProviderNames(ctx context.Context, updates []ProviderNameUpdate) ([]ProviderView, error) {
+	normalized, errNormalize := normalizeProviderNameUpdates(updates)
+	if errNormalize != nil {
+		return nil, errNormalize
+	}
+	return a.store.syncProviderNames(ctx, normalized)
+}
+
+func normalizeProviderNameUpdates(updates []ProviderNameUpdate) ([]ProviderNameUpdate, error) {
+	if len(updates) > maxProviders {
+		return nil, fmt.Errorf("at most %d provider name updates can be submitted", maxProviders)
+	}
+	out := make([]ProviderNameUpdate, 0, len(updates))
+	seen := make(map[string]struct{}, len(updates))
+	for i, item := range updates {
+		id := strings.TrimSpace(item.ID)
+		name := strings.TrimSpace(item.Name)
+		expectedName := strings.TrimSpace(item.ExpectedName)
+		if id == "" || len(id) > 128 {
+			return nil, fmt.Errorf("update %d: id is required and must not exceed 128 characters", i+1)
+		}
+		if _, exists := seen[id]; exists {
+			return nil, fmt.Errorf("update %d: duplicate provider id %q", i+1, id)
+		}
+		if name == "" || len(name) > 200 {
+			return nil, fmt.Errorf("update %d: name is required and must not exceed 200 characters", i+1)
+		}
+		if len(expectedName) > 200 {
+			return nil, fmt.Errorf("update %d: expected_name must not exceed 200 characters", i+1)
+		}
+		seen[id] = struct{}{}
+		out = append(out, ProviderNameUpdate{ID: id, Name: name, ExpectedName: expectedName})
+	}
+	return out, nil
+}
+
 func (a *application) startRefresh(ctx context.Context, trigger string, ids []string) (BatchStatus, error) {
 	status, _, errStart := a.startRefreshWithDone(ctx, trigger, ids)
 	return status, errStart

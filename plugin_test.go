@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -63,7 +64,7 @@ func TestConfigureRuntimeSwitchesDataDirectory(t *testing.T) {
 	shutdownRuntime()
 	root := t.TempDir()
 	t.Cleanup(shutdownRuntime)
-	modulePath := filepath.Join(root, "plugins", "sub2api-balance.so")
+	modulePath := filepath.Join(root, "plugins", "sub2api-hub.so")
 	firstRequest := mustLifecycleRequest(t, "data-dir: first-data\n")
 	if err := configureRuntimeAt(modulePath, firstRequest); err != nil {
 		t.Fatalf("configureRuntimeAt(first) error = %v", err)
@@ -113,7 +114,7 @@ func mustLifecycleRequest(t *testing.T, configYAML string) []byte {
 }
 
 func TestManagementRegistrationUsesExactRoutes(t *testing.T) {
-	if apiPathPrefix != "/sub2api-balance" {
+	if apiPathPrefix != "/sub2api-hub" {
 		t.Fatalf("apiPathPrefix = %q, want Manager Plus-compatible plugin path", apiPathPrefix)
 	}
 	raw, err := handlePluginMethod(nil, methodManagementRegister, nil)
@@ -123,12 +124,13 @@ func TestManagementRegistrationUsesExactRoutes(t *testing.T) {
 	var registration managementRegistrationResponse
 	decodeEnvelopeResult(t, raw, &registration)
 	want := map[string]string{
-		http.MethodGet + " " + apiPathPrefix + "/state":     "",
-		http.MethodPut + " " + apiPathPrefix + "/settings":  "",
-		http.MethodPut + " " + apiPathPrefix + "/providers": "",
-		http.MethodPost + " " + apiPathPrefix + "/refresh":  "",
-		http.MethodGet + " " + apiPathPrefix + "/history":   "",
-		http.MethodPost + " " + apiPathPrefix + "/cleanup":  "",
+		http.MethodGet + " " + apiPathPrefix + "/state":            "",
+		http.MethodPut + " " + apiPathPrefix + "/settings":         "",
+		http.MethodPut + " " + apiPathPrefix + "/providers":        "",
+		http.MethodPost + " " + apiPathPrefix + "/providers/names": "",
+		http.MethodPost + " " + apiPathPrefix + "/refresh":         "",
+		http.MethodGet + " " + apiPathPrefix + "/history":          "",
+		http.MethodPost + " " + apiPathPrefix + "/cleanup":         "",
 	}
 	if len(registration.Routes) != len(want) {
 		t.Fatalf("route count = %d, want %d", len(registration.Routes), len(want))
@@ -223,7 +225,15 @@ func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
 		"--monitor-border:color-mix(in srgb,var(--app-border,#30363f) 28%,#30363f 72%)",
 		"--shadow:0 1px 2px #090b0f66",
 		"--radius-md:6px",
-		"/v0/management/sub2api-balance",
+		"/v0/management/sub2api-hub",
+		"/v8/management/config",
+		"// @provider-name-helpers:start",
+		"// @provider-name-helpers:end",
+		"AbortController",
+		"pendingNameOverrides",
+		"providerStateVersion",
+		"activeNameSyncToken",
+		"/providers/names",
 		"headers.set('Authorization', 'Bearer ' + managementKey)",
 	} {
 		if !strings.Contains(body, required) {
@@ -238,7 +248,7 @@ func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
 			t.Fatalf("resource page still contains obsolete interaction %q", removed)
 		}
 	}
-	for _, forbidden := range []string{"/v0/management/plugins/sub2api-balance", "X-Management-Key"} {
+	for _, forbidden := range []string{"/v0/management/plugins/sub2api-hub", "/v0/management/sub2api-balance", "X-Management-Key"} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("resource page contains incompatible auth contract %q", forbidden)
 		}
@@ -483,6 +493,256 @@ func TestUnknownManagementPathReturnsNotFound(t *testing.T) {
 	response := handleManagement(nil, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state/extra"})
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", response.StatusCode)
+	}
+}
+
+func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
+	if pluginName != "Sub2API Hub" || pluginMenu != "Sub2API Hub" {
+		t.Fatalf("pluginName/pluginMenu = %q / %q", pluginName, pluginMenu)
+	}
+	if pluginAuthor != "970196899" {
+		t.Fatalf("pluginAuthor = %q, want 970196899", pluginAuthor)
+	}
+	if pluginRepository != "https://github.com/970196899/cpa-plugin-sub2api-hub" {
+		t.Fatalf("pluginRepository = %q", pluginRepository)
+	}
+	if dataDirectory != "cpa-plugin-sub2api-hub-data" {
+		t.Fatalf("dataDirectory = %q", dataDirectory)
+	}
+	if databaseFileName != "sub2api-hub.db" {
+		t.Fatalf("databaseFileName = %q", databaseFileName)
+	}
+	if apiPathPrefix != "/sub2api-hub" {
+		t.Fatalf("apiPathPrefix = %q", apiPathPrefix)
+	}
+	if resourceFullPath != "/v0/resource/plugins/sub2api-hub/open" {
+		t.Fatalf("resourceFullPath = %q", resourceFullPath)
+	}
+	if !strings.HasPrefix(pluginVersion, "0.3.3.1") {
+		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.1", pluginVersion)
+	}
+
+	rawRegistry, err := os.ReadFile("registry.json")
+	if err != nil {
+		t.Fatalf("read registry.json: %v", err)
+	}
+	var registry struct {
+		SchemaVersion int `json:"schema_version"`
+		Plugins       []struct {
+			ID          string   `json:"id"`
+			Name        string   `json:"name"`
+			Description string   `json:"description"`
+			Author      string   `json:"author"`
+			Repository  string   `json:"repository"`
+			Homepage    string   `json:"homepage"`
+			License     string   `json:"license"`
+			Tags        []string `json:"tags"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(rawRegistry, &registry); err != nil {
+		t.Fatalf("unmarshal registry.json: %v", err)
+	}
+	if registry.SchemaVersion != 1 || len(registry.Plugins) != 1 {
+		t.Fatalf("registry = %+v", registry)
+	}
+	entry := registry.Plugins[0]
+	idPattern := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	repoPattern := regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+$`)
+	if entry.ID != "sub2api-hub" || !idPattern.MatchString(entry.ID) {
+		t.Fatalf("registry id = %q", entry.ID)
+	}
+	if entry.Name != pluginName || strings.TrimSpace(entry.Description) == "" {
+		t.Fatalf("registry name/description = %q / %q", entry.Name, entry.Description)
+	}
+	if entry.Author != pluginAuthor || entry.Repository != pluginRepository || !repoPattern.MatchString(entry.Repository) || entry.Homepage != pluginRepository || entry.License != "MIT" {
+		t.Fatalf("registry entry = %+v", entry)
+	}
+
+	rawHTML, err := webAssets.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatalf("read embedded web/index.html: %v", err)
+	}
+	html := string(rawHTML)
+	for _, want := range []string{"Sub2API Hub", "KEY_STORAGE = 'sub2api-hub.management-key'", "API = '/v0/management/sub2api-hub'"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("web/index.html missing %q", want)
+		}
+	}
+	if strings.Contains(html, "sub2api-balance") || strings.Contains(html, "Sub2API Balance") {
+		t.Fatal("web/index.html still contains old sub2api-balance identity")
+	}
+
+	rawSub2API, err := os.ReadFile("sub2api.go")
+	if err != nil {
+		t.Fatalf("read sub2api.go: %v", err)
+	}
+	if !strings.Contains(string(rawSub2API), `"cpa-plugin-sub2api-hub/"+pluginVersion`) {
+		t.Fatal("sub2api.go User-Agent not migrated to cpa-plugin-sub2api-hub")
+	}
+}
+
+func TestManagementSyncProviderNames(t *testing.T) {
+	app := newTestApplication(t, &testProber{})
+	providers, err := app.replaceProviders(context.Background(), []ProviderInput{{
+		SourceType: "codex-api-key", SourceRef: "auth-1", Name: "Codex 1",
+		BaseURL: "https://sub2api.example.com", APIKey: "sk-test-name-sync",
+	}})
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("replaceProviders() = %+v, %v", providers, err)
+	}
+	providerID := providers[0].ID
+
+	// Normal name update
+	body, err := json.Marshal(map[string]any{
+		"updates": []map[string]string{
+			{"id": providerID, "name": "MockProvider-A #1"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := handleManagement(app, managementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management" + apiPathPrefix + "/providers/names",
+		Body:   body,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("sync names status = %d, body = %s", resp.StatusCode, resp.Body)
+	}
+	var payload struct {
+		Providers []ProviderView `json:"providers"`
+	}
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(payload.Providers) != 1 || payload.Providers[0].Name != "MockProvider-A #1" {
+		t.Fatalf("providers = %+v", payload.Providers)
+	}
+
+	// Reject invalid payloads: empty name, oversized name, oversized expected_name, duplicate id, empty id, unknown field
+	longName := strings.Repeat("a", 201)
+	for _, invalidBody := range []string{
+		`{"updates":[{"id":"` + providerID + `","name":"   "}]}`,
+		`{"updates":[{"id":"` + providerID + `","name":"` + longName + `"}]}`,
+		`{"updates":[{"id":"` + providerID + `","name":"Valid","expected_name":"` + longName + `"}]}`,
+		`{"updates":[{"id":"` + providerID + `","name":"A"},{"id":"` + providerID + `","name":"B"}]}`,
+		`{"updates":[{"id":"  ","name":"Valid"}]}`,
+		`{"updates":[],"extra":true}`,
+	} {
+		invalidResp := handleManagement(app, managementRequest{
+			Method: http.MethodPost,
+			Path:   "/v0/management" + apiPathPrefix + "/providers/names",
+			Body:   []byte(invalidBody),
+		})
+		if invalidResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid body %s returned status %d, want 400", invalidBody, invalidResp.StatusCode)
+		}
+	}
+
+	// Stale expected_name does not overwrite newer persisted name
+	staleBody, _ := json.Marshal(map[string]any{
+		"updates": []map[string]string{
+			{"id": providerID, "name": "Stale-Session-Name", "expected_name": "Codex 1"},
+		},
+	})
+	staleResp := handleManagement(app, managementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management" + apiPathPrefix + "/providers/names",
+		Body:   staleBody,
+	})
+	if staleResp.StatusCode != http.StatusOK {
+		t.Fatalf("stale sync status = %d, want 200", staleResp.StatusCode)
+	}
+	var stalePayload struct {
+		Providers []ProviderView `json:"providers"`
+	}
+	if err := json.Unmarshal(staleResp.Body, &stalePayload); err != nil {
+		t.Fatalf("unmarshal stale response: %v", err)
+	}
+	if len(stalePayload.Providers) != 1 || stalePayload.Providers[0].Name != "MockProvider-A #1" {
+		t.Fatalf("stale update overwrote name: %+v", stalePayload.Providers)
+	}
+
+	// Concurrent safety: succeeds with 200 OK even while a refresh batch is active
+	app.mu.Lock()
+	app.active = &activeBatch{status: BatchStatus{ID: "running-batch", Status: "running"}, done: make(chan struct{})}
+	app.mu.Unlock()
+	t.Cleanup(func() {
+		app.mu.Lock()
+		app.active = nil
+		app.mu.Unlock()
+	})
+
+	concurrentBody, _ := json.Marshal(map[string]any{
+		"updates": []map[string]string{
+			{"id": providerID, "name": "MockProvider-A #2"},
+		},
+	})
+	concurrentResp := handleManagement(app, managementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management" + apiPathPrefix + "/providers/names",
+		Body:   concurrentBody,
+	})
+	if concurrentResp.StatusCode != http.StatusOK {
+		t.Fatalf("sync names during active refresh status = %d, want 200, body = %s", concurrentResp.StatusCode, concurrentResp.Body)
+	}
+	var concurrentPayload struct {
+		Providers []ProviderView `json:"providers"`
+	}
+	if err := json.Unmarshal(concurrentResp.Body, &concurrentPayload); err != nil {
+		t.Fatalf("unmarshal concurrent response: %v", err)
+	}
+	if len(concurrentPayload.Providers) != 1 || concurrentPayload.Providers[0].Name != "MockProvider-A #2" {
+		t.Fatalf("concurrent providers = %+v", concurrentPayload.Providers)
+	}
+}
+
+func TestDocsUpdatedForSub2APIHubAndCleanOfSecrets(t *testing.T) {
+	licenseRaw, err := os.ReadFile("LICENSE")
+	if err != nil {
+		t.Fatalf("read LICENSE: %v", err)
+	}
+	licenseText := string(licenseRaw)
+	for _, want := range []string{"Copyright (c) 2026 wi1shu", "Copyright (c) 2026 970196899"} {
+		if !strings.Contains(licenseText, want) {
+			t.Fatalf("LICENSE missing %q", want)
+		}
+	}
+
+	forbiddenOldPaths := []string{
+		"/sub2api-balance",
+		"/v0/resource/plugins/sub2api-balance",
+		"sub2api-balance.db",
+		"cpa-plugin-sub2api-balance-data",
+		"sub2api-balance.dll",
+		"sub2api-balance.so",
+		"sub2api-balance.dylib",
+		"192.168.",
+	}
+	for _, docPath := range []string{"README.md", "README_CN.md", filepath.Join("docs", "DESIGN.md")} {
+		raw, errRead := os.ReadFile(docPath)
+		if errRead != nil {
+			t.Fatalf("read %s: %v", docPath, errRead)
+		}
+		text := string(raw)
+		for _, forbidden := range forbiddenOldPaths {
+			if strings.Contains(text, forbidden) {
+				t.Fatalf("%s still contains forbidden pattern %q", docPath, forbidden)
+			}
+		}
+		if docPath != filepath.Join("docs", "DESIGN.md") {
+			for _, required := range []string{
+				"https://raw.githubusercontent.com/970196899/cpa-plugin-sub2api-hub/main/registry.json",
+				"https://github.com/wi1shu7/cpa-plugin-sub2api-balance",
+				"Node.js 24+",
+				"/v8/management/config",
+				"/providers/names",
+			} {
+				if !strings.Contains(text, required) {
+					t.Fatalf("%s missing required content %q", docPath, required)
+				}
+			}
+		}
 	}
 }
 

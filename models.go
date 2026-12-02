@@ -112,6 +112,12 @@ type ProviderInput struct {
 	ProxyURL   *string `json:"proxy_url,omitempty"`
 }
 
+type ProviderNameUpdate struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	ExpectedName string `json:"expected_name,omitempty"`
+}
+
 type ProviderSecret struct {
 	ID         string
 	SourceType string

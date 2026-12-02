@@ -1,4 +1,4 @@
-# CPA Sub2API Balance 插件设计
+# CPA Sub2API Hub 插件设计
 
 ## 1. 目标与边界
 
@@ -33,7 +33,7 @@
 | xAI API Key | `GET /v0/management/xai-api-key` |
 | Vertex 兼容 API Key | `GET /v0/management/vertex-api-key` |
 
-只采集 Base URL、API Key、可显示名称和 CPA 返回的 `auth-index`。OAuth 认证文件不在首版范围内。
+只采集 Base URL、API Key、可显示名称和 CPA 返回的 `auth-index`。OAuth 认证文件不在首版范围内。同时前端会非阻塞并行请求 `GET /v8/management/config`，按「来源类型 + `auth_index`」（缺省时按「来源类型 + `base-url` + `api-key`」）匹配 `api-keys.*` 中的真实供应商分组名称；同组多有效 Key 追加 `#1` / `#2` 后缀，优先级为 `CPA 配置 name` → `prefix` → 默认序号。旧版 CPA 不提供 `/v8/management/config` 时静默降级不阻断；对已保存到插件数据库的旧名称，通过 `POST /sub2api-hub/providers/names` 幂等同步。
 
 Management Key 默认只存在页面 JavaScript 内存中。用户勾选“记住 Management Key”时可选择 3 天、7 天、30 天、90 天或永不过期，默认 7 天；验证成功后，页面把 Key 和绝对到期时间以明文 JSON 写入当前 origin 的 LocalStorage，下次打开时先检查到期时间再自动验证。页面保持打开时也会在请求前检查，到期、鉴权失败、取消记住或执行“退出并忘记 Key”都会清除记录。旧版纯字符串记录不自动迁移，升级后要求用户重新登录并选择期限。该机制只控制浏览器本地保留时间，不改变 CPA/Manager Plus 密钥本身的有效期。Key 只作为 `Authorization` 请求头交给 CPA/Manager Plus 鉴权，不写入插件 SQLite、Cookie 或日志。CPA `8317` 与 Manager Plus `8337` 的 origin 不同，浏览器存储互不共享。
 
@@ -93,11 +93,13 @@ Accept: application/json
 
 | 方法 | 插件声明路径 | 用途 |
 | --- | --- | --- |
-| GET | `/sub2api-balance/state` | 设置、供应商、最新结果和活动批次 |
-| PUT | `/sub2api-balance/settings` | 保存全局设置 |
-| PUT | `/sub2api-balance/providers` | 新增、更新或移除已选择供应商 |
-| POST | `/sub2api-balance/refresh` | 启动全部或指定供应商刷新 |
-| GET | `/sub2api-balance/history` | 按供应商查询历史 |
+| GET | `/sub2api-hub/state` | 设置、供应商、最新结果和活动批次 |
+| PUT | `/sub2api-hub/settings` | 保存全局设置 |
+| PUT | `/sub2api-hub/providers` | 新增、更新或移除已选择供应商 |
+| POST | `/sub2api-hub/providers/names` | 幂等同步已保存供应商的真实显示名称 |
+| POST | `/sub2api-hub/refresh` | 启动全部或指定供应商刷新 |
+| GET | `/sub2api-hub/history` | 按供应商查询历史 |
+| POST | `/sub2api-hub/cleanup` | 按条件清理历史探测记录 |
 
 CPA 插件路由不支持 `:id` 或通配符，因此供应商 ID 和分页参数放在查询字符串或 JSON 请求体中。
 
@@ -127,16 +129,16 @@ CPA 插件路由不支持 `:id` 或通配符，因此供应商 ID 和分页参�
 假设插件位于：
 
 ```text
-/plugins/linux/amd64/sub2api-balance.so
+/plugins/linux/amd64/sub2api-hub.so
 ```
 
 则默认数据写入同级目录：
 
 ```text
-/plugins/linux/amd64/cpa-plugin-sub2api-balance-data/
-├── sub2api-balance.db
-├── sub2api-balance.db-wal
-├── sub2api-balance.db-shm
+/plugins/linux/amd64/cpa-plugin-sub2api-hub-data/
+├── sub2api-hub.db
+├── sub2api-hub.db-wal
+├── sub2api-hub.db-shm
 └── master.key
 ```
 

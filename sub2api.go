@@ -175,7 +175,7 @@ func requestWithRetries(ctx context.Context, client *http.Client, rawURL string,
 		}
 		request.Header.Set("Accept", "application/json")
 		request.Header.Set("Authorization", "Bearer "+provider.APIKey)
-		request.Header.Set("User-Agent", "cpa-plugin-sub2api-balance/"+pluginVersion)
+		request.Header.Set("User-Agent", "cpa-plugin-sub2api-hub/"+pluginVersion)
 		response, errDo := client.Do(request)
 		if errDo != nil {
 			if attempt < retryCount && retryableRequestError(ctx, errDo) {

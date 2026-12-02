@@ -1,12 +1,13 @@
-# CPA Sub2API 余额插件
+# CPA Sub2API Hub
 
 [English](./README.md)
 
-这是一个 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 原生插件。它通过 CPA Management API 读取静态 AI 供应商，并对用户标记为 Sub2API 的供应商探测和记录余额，不修改 CPA 源码。
+这是一个 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 原生插件。它通过 CPA Management API 读取静态 AI 供应商，并对用户标记为 Sub2API 的供应商探测和记录余额、额度、用量与计费倍率，不修改 CPA 源码。插件使用独立标识 `sub2api-hub`，可与官方原版 `sub2api-balance` 并存互不冲突。
 
 ## 功能
 
 - 从 CPA 七类静态 AI 供应商中读取 Base URL 和 API Key。
+- 并行请求 `GET /v8/management/config` 解析 `api-keys.*` 真实供应商分组名称：优先按「来源类型 + `auth_index`」精确匹配，缺省时按「来源类型 + `base-url` + `api-key`」兜底，同组多有效 Key 自动追加 `#1` / `#2` 后缀；旧版 CPA 不支持该接口时静默降级不阻断；对已保存到插件数据库的旧名称，自动通过 `POST /v0/management/sub2api-hub/providers/names` 同步更新。
 - 由用户选择哪些供应商属于 Sub2API，只探测已选择项。
 - 请求 `GET <base-url>/v1/usage`，支持钱包、限额、订阅、余额为零和不限额响应，并完整保存额度、限速、Token、费用、每日用量和模型统计。
 - 可配置每日明细天数、模型统计日期范围和每日统计时区，并在历史记录中保留当次查询范围。
@@ -23,14 +24,24 @@
 
 CPA 当前不允许插件向原有首页仪表盘注入卡片，因此余额展示在插件自己的 Management Center 页面中。
 
-## 安装
+## 插件商店安装
 
-下载与 CPA 主机平台对应的压缩包，把动态库放到 CPA 插件发现目录。不要修改动态库文件名，因为 CPA 会从文件名推导插件 ID：
+在 CLIProxyAPI 插件商店中添加以下商店源 URL，即可一键安装与升级 **Sub2API Hub**：
 
 ```text
-plugins/windows/amd64/sub2api-balance.dll
-plugins/linux/amd64/sub2api-balance.so
-plugins/darwin/arm64/sub2api-balance.dylib
+https://raw.githubusercontent.com/970196899/cpa-plugin-sub2api-hub/main/registry.json
+```
+
+`sub2api-hub` 使用独立的管理路由、数据目录、数据库文件名及浏览器本地存储键，与原版 `sub2api-balance` 插件完全隔离，可同时安装共存。
+
+## 手动安装
+
+从 [Releases](https://github.com/970196899/cpa-plugin-sub2api-hub/releases) 下载与 CPA 主机平台对应的压缩包，把动态库放到 CPA 插件发现目录。不要修改动态库文件名，因为 CPA 会从文件名推导插件 ID：
+
+```text
+plugins/windows/amd64/sub2api-hub.dll
+plugins/linux/amd64/sub2api-hub.so
+plugins/darwin/arm64/sub2api-hub.dylib
 ```
 
 在 CPA 中启用插件：
@@ -40,31 +51,31 @@ plugins:
   enabled: true
   dir: "plugins"
   configs:
-    sub2api-balance:
+    sub2api-hub:
       enabled: true
       priority: 1
       data-dir: ""
 ```
 
-然后从 CPA Management Center 的插件菜单打开 `Sub2API Balance`。从 CPA 自带 Manager 打开时使用 CPA Management Key，从 CPA Manager Plus 打开时使用 Manager Plus Admin Key。勾选“记住 Management Key”后可选择 3 天、7 天、30 天、90 天或永不过期，默认 7 天；验证成功后，Key 和到期时间会以明文 JSON 保存在当前站点 origin 的浏览器 LocalStorage 中。到期、鉴权失败或执行“退出并忘记 Key”都会清除记录。`8317` 与 `8337` 属于不同 origin，因此分别记忆。此过期机制只控制浏览器本地保留时间，不改变 CPA 或 Manager Plus 密钥本身的有效期。
+然后从 CPA Management Center 的插件菜单打开 `Sub2API Hub`。从 CPA 自带 Manager 打开时使用 CPA Management Key，从 CPA Manager Plus 打开时使用 Manager Plus Admin Key。勾选“记住 Management Key”后可选择 3 天、7 天、30 天、90 天或永不过期，默认 7 天；验证成功后，Key 和到期时间会以明文 JSON 保存在当前站点 origin 的浏览器 LocalStorage 中。到期、鉴权失败或执行“退出并忘记 Key”都会清除记录。`8317` 与 `8337` 属于不同 origin，因此分别记忆。此过期机制只控制浏览器本地保留时间，不改变 CPA 或 Manager Plus 密钥本身的有效期。
 
 ## 持久化位置
 
-插件提供 `data-dir` 字符串配置项。空值保持原有行为：通过操作系统模块 API 定位当前已加载的动态库，并使用它旁边的 `cpa-plugin-sub2api-balance-data` 目录，不使用 CPA 工作目录，也不使用 `os.Executable()`。
+插件提供 `data-dir` 字符串配置项。空值通过操作系统模块 API 定位当前已加载的动态库，并使用它旁边的 `cpa-plugin-sub2api-hub-data` 目录，不使用 CPA 工作目录，也不使用 `os.Executable()`。
 
 例如动态库位于：
 
 ```text
-plugins/windows/amd64/sub2api-balance.dll
+plugins/windows/amd64/sub2api-hub.dll
 ```
 
 默认数据写入它旁边：
 
 ```text
-plugins/windows/amd64/cpa-plugin-sub2api-balance-data/
-├── sub2api-balance.db
-├── sub2api-balance.db-wal
-├── sub2api-balance.db-shm
+plugins/windows/amd64/cpa-plugin-sub2api-hub-data/
+├── sub2api-hub.db
+├── sub2api-hub.db-wal
+├── sub2api-hub.db-shm
 └── master.key
 ```
 
@@ -91,31 +102,37 @@ API Key 和包含认证信息的代理 URL 使用 AES-256-GCM 加密；首次启
 浏览器通过 `Authorization: Bearer <management-key>` 发送密钥。以下插件专属路由既可由 CPA 自带 Manager 直接访问，也可经 CPA Manager Plus 代理访问。
 
 ```text
-GET  /v0/management/sub2api-balance/state
-PUT  /v0/management/sub2api-balance/settings
-PUT  /v0/management/sub2api-balance/providers
-POST /v0/management/sub2api-balance/refresh
-GET  /v0/management/sub2api-balance/history
+GET  /v0/management/sub2api-hub/state
+PUT  /v0/management/sub2api-hub/settings
+PUT  /v0/management/sub2api-hub/providers
+POST /v0/management/sub2api-hub/providers/names
+POST /v0/management/sub2api-hub/refresh
+GET  /v0/management/sub2api-hub/history
+POST /v0/management/sub2api-hub/cleanup
 ```
 
 未认证的资源路由只返回要求输入 Management Key 的页面外壳：
 
 ```text
-GET /v0/resource/plugins/sub2api-balance/open
+GET /v0/resource/plugins/sub2api-hub/open
 ```
 
 ## 构建与测试
 
-需要 Go 1.26+、CGO 和目标平台对应的 C 编译器。
+需要 Go 1.26+、CGO、目标平台对应的 C 编译器以及 **Node.js 24+**（用于运行 `make test` 中的前端单元测试）。
 
 ```bash
 make test
 make vet
 make build
-make package VERSION=0.3.0
+make package VERSION=0.3.3.1
 ```
 
 每个发布压缩包的根目录只包含一个动态库，并生成对应 SHA-256 文件。推送 `v*` 标签后，GitHub Actions 会为 Linux、macOS、Windows 和 FreeBSD 构建并创建 GitHub Release。
+
+## 致谢
+
+本项目基于 `wi1shu` 开发的上游项目 [wi1shu7/cpa-plugin-sub2api-balance](https://github.com/wi1shu7/cpa-plugin-sub2api-balance)（MIT 许可证）进行独立分支与二次开发，特此致谢原作者的架构设计与基础实现。
 
 ## 许可证
 

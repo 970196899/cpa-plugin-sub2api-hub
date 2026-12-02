@@ -1,4 +1,4 @@
-module github.com/wi1shu7/cpa-plugin-sub2api-balance
+module github.com/970196899/cpa-plugin-sub2api-hub
 
 go 1.26.0
 

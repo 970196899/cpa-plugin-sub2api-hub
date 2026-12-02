@@ -19,15 +19,15 @@ import (
 )
 
 const (
-	pluginName       = "Sub2API Balance"
-	pluginMenu       = "Sub2API Balance"
-	pluginAuthor     = "wi1shu"
-	pluginRepository = "https://github.com/wi1shu7/cpa-plugin-sub2api-balance"
+	pluginName       = "Sub2API Hub"
+	pluginMenu       = "Sub2API Hub"
+	pluginAuthor     = "970196899"
+	pluginRepository = "https://github.com/970196899/cpa-plugin-sub2api-hub"
 	resourcePath     = "/open"
-	dataDirectory    = "cpa-plugin-sub2api-balance-data"
+	dataDirectory    = "cpa-plugin-sub2api-hub-data"
 	dataDirConfigKey = "data-dir"
-	apiPathPrefix    = "/sub2api-balance"
-	resourceFullPath = "/v0/resource/plugins/sub2api-balance" + resourcePath
+	apiPathPrefix    = "/sub2api-hub"
+	resourceFullPath = "/v0/resource/plugins/sub2api-hub" + resourcePath
 	maxRequestBytes  = 1 << 20
 	rpcSchemaVersion = 2
 
@@ -37,7 +37,7 @@ const (
 	methodManagementHandle   = "management.handle"
 )
 
-var pluginVersion = "0.2.0-dev"
+var pluginVersion = "0.3.3.1-dev"
 
 //go:embed web/index.html
 var webAssets embed.FS
@@ -163,7 +163,7 @@ func handlePluginMethod(app *application, method string, request []byte) ([]byte
 					Name:        dataDirConfigKey,
 					Type:        "string",
 					EnumValues:  []string{},
-					Description: "持久化位置。留空时使用插件旁的 cpa-plugin-sub2api-balance-data 目录；相对路径以插件目录为基准。",
+					Description: "持久化位置。留空时使用插件旁的 cpa-plugin-sub2api-hub-data 目录；相对路径以插件目录为基准。",
 				}},
 			},
 			Capabilities: capabilityFlags{ManagementAPI: true},
@@ -174,6 +174,7 @@ func handlePluginMethod(app *application, method string, request []byte) ([]byte
 				{Method: http.MethodGet, Path: apiPathPrefix + "/state", Description: "Read Sub2API balance state."},
 				{Method: http.MethodPut, Path: apiPathPrefix + "/settings", Description: "Update Sub2API balance settings."},
 				{Method: http.MethodPut, Path: apiPathPrefix + "/providers", Description: "Replace selected Sub2API providers."},
+				{Method: http.MethodPost, Path: apiPathPrefix + "/providers/names", Description: "Sync Sub2API Hub provider display names."},
 				{Method: http.MethodPost, Path: apiPathPrefix + "/refresh", Description: "Start a Sub2API balance refresh."},
 				{Method: http.MethodGet, Path: apiPathPrefix + "/history", Description: "Read Sub2API balance history."},
 				{Method: http.MethodPost, Path: apiPathPrefix + "/cleanup", Description: "Delete selected Sub2API balance history."},
@@ -233,6 +234,19 @@ func handleManagement(app *application, req managementRequest) managementRespons
 		}
 		if errReplace != nil {
 			return jsonErrorResponse(http.StatusBadRequest, errReplace.Error())
+		}
+		return jsonResponse(http.StatusOK, map[string]any{"providers": providers})
+
+	case req.Method == http.MethodPost && path == apiPathPrefix+"/providers/names":
+		var body struct {
+			Updates []ProviderNameUpdate `json:"updates"`
+		}
+		if errDecode := decodeJSONBody(req.Body, &body); errDecode != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
+		}
+		providers, errSync := app.syncProviderNames(context.Background(), body.Updates)
+		if errSync != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errSync.Error())
 		}
 		return jsonResponse(http.StatusOK, map[string]any{"providers": providers})
 
