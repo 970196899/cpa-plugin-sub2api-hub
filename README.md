@@ -24,6 +24,16 @@ A native [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) plugin that
 
 CPA cannot place plugin-owned cards on its existing home dashboard. Balances are shown on this plugin's own Management Center page.
 
+## Daily check-in
+
+Select providers in **Provider Configuration**, then open **Daily Check-in**. Providers with the same scheme, host, and effective port share one site and one web login token. Enter the site's Bearer token and save it. The plugin encrypts it with AES-256-GCM and shows a masked hint after saving.
+
+Use **Check in now** for a single site. To include a site in **Check in all** and scheduled runs, enable it on its card and save. Protocol detection is automatic by default. You can also choose any of the three protocols manually.
+
+Enable scheduled check-in to run daily at `08:30` and `12:05`, or enter your own times. A blank check-in timezone inherits the cleanup timezone, then the usage timezone, then server local time. Each run checks the site's current status, so a second run can pick up a midday reset. A successful claim refreshes the balances of the linked providers. The log retains the latest 500 records across all sites.
+
+Manual and scheduled runs share a per-site minute limit, including across plugin restarts. If all requested sites have already run in the current minute, a manual request returns `409`; it can be retried the next minute. After `401`, scheduled runs skip that site until its token is updated.
+
 ## Plugin Store
 
 Add this registry URL in the CLIProxyAPI Plugin Store to install and update **Sub2API Hub** directly:
@@ -109,6 +119,9 @@ POST /v0/management/sub2api-hub/providers/names
 POST /v0/management/sub2api-hub/refresh
 GET  /v0/management/sub2api-hub/history
 POST /v0/management/sub2api-hub/cleanup
+PUT  /v0/management/sub2api-hub/checkin/site
+POST /v0/management/sub2api-hub/checkin/run
+GET  /v0/management/sub2api-hub/checkin/logs
 ```
 
 The unauthenticated browser resource only serves the login shell:
@@ -125,7 +138,7 @@ Go 1.26+, CGO, a C compiler for the target platform, and **Node.js 24+** (for fr
 make test
 make vet
 make build
-make package VERSION=0.3.3.1
+make package VERSION=0.3.3.2
 ```
 
 Release archives contain one dynamic library at the zip root and a matching SHA-256 file. Tags matching `v*` trigger GitHub Actions builds for Linux, macOS, Windows, and FreeBSD, followed by a GitHub Release.

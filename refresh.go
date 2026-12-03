@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -11,9 +13,14 @@ import (
 )
 
 var (
-	errRefreshRunning = errors.New("a refresh batch is already running")
-	errNoProviders    = errors.New("no Sub2API providers are selected")
+	errRefreshRunning    = errors.New("a refresh batch is already running")
+	errNoProviders       = errors.New("no Sub2API providers are selected")
+	errCheckinRunning    = errors.New("a check-in task is already running")
+	errCheckinSameMinute = errors.New("these sites have already been checked this minute")
+	errNoCheckinSites    = errors.New("no eligible check-in sites are available")
 )
+
+var checkinTimePattern = regexp.MustCompile(`^([01]\d|2[0-3]):([0-5]\d)$`)
 
 type activeBatch struct {
 	status  BatchStatus
@@ -21,20 +28,37 @@ type activeBatch struct {
 	retries map[string]RetryProgress
 }
 
+type activeCheckinBatch struct {
+	status CheckinBatchStatus
+	done   chan struct{}
+}
+
 type application struct {
 	store           *store
 	prober          balanceProber
+	checkinExec     checkinExecutor
+	nowFunc         func() time.Time
 	dataDir         string
 	ctx             context.Context
 	cancel          context.CancelFunc
 	schedulerNotify chan struct{}
+	checkinNotify   chan struct{}
 
-	mu     sync.RWMutex
-	active *activeBatch
-	wg     sync.WaitGroup
+	mu                           sync.RWMutex
+	active                       *activeBatch
+	checkinActive                *activeCheckinBatch
+	pendingRefreshIDs            map[string]struct{}
+	pendingRefreshRetryScheduled bool
+	pendingRefreshRetryDelay     time.Duration
+	startRefreshHook             func(trigger string, ids []string) error
+	wg                           sync.WaitGroup
 }
 
 func newApplication(dataDir string, prober balanceProber) (*application, error) {
+	return newApplicationWithDeps(dataDir, prober, nil, nil)
+}
+
+func newApplicationWithDeps(dataDir string, prober balanceProber, checkinExec checkinExecutor, nowFunc func() time.Time) (*application, error) {
 	storage, errStore := openStore(dataDir)
 	if errStore != nil {
 		return nil, errStore
@@ -42,19 +66,32 @@ func newApplication(dataDir string, prober balanceProber) (*application, error) 
 	if prober == nil {
 		prober = sub2APIProber{}
 	}
+	if checkinExec == nil {
+		checkinExec = sub2APICheckinExecutor{}
+	}
+	if nowFunc == nil {
+		nowFunc = time.Now
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &application{
-		store:           storage,
-		prober:          prober,
-		dataDir:         storage.dataDir,
-		ctx:             ctx,
-		cancel:          cancel,
-		schedulerNotify: make(chan struct{}, 1),
+		store:                    storage,
+		prober:                   prober,
+		checkinExec:              checkinExec,
+		nowFunc:                  nowFunc,
+		dataDir:                  storage.dataDir,
+		ctx:                      ctx,
+		cancel:                   cancel,
+		schedulerNotify:          make(chan struct{}, 1),
+		checkinNotify:            make(chan struct{}, 1),
+		pendingRefreshIDs:        make(map[string]struct{}),
+		pendingRefreshRetryDelay: 5 * time.Second,
 	}
 	app.wg.Add(1)
 	go app.runScheduler()
 	app.wg.Add(1)
 	go app.runCleanupScheduler()
+	app.wg.Add(1)
+	go app.runCheckinScheduler()
 	return app, nil
 }
 
@@ -62,7 +99,9 @@ func (a *application) close() error {
 	if a == nil {
 		return nil
 	}
+	a.mu.Lock()
 	a.cancel()
+	a.mu.Unlock()
 	a.wg.Wait()
 	return a.store.close()
 }
@@ -80,13 +119,24 @@ func (a *application) state(ctx context.Context) (StateResponse, error) {
 	if errLatest != nil {
 		return StateResponse{}, errLatest
 	}
+	sites, errSites := a.store.checkinSiteViews(ctx)
+	if errSites != nil {
+		return StateResponse{}, errSites
+	}
+	logs, errLogs := a.store.checkinLogs(ctx, "", 50, 0)
+	if errLogs != nil {
+		return StateResponse{}, errLogs
+	}
 	return StateResponse{
-		Version:     pluginVersion,
-		DataDir:     a.dataDir,
-		Settings:    settingsView(settings),
-		Providers:   providers,
-		ActiveBatch: a.activeStatus(),
-		LatestBatch: latest,
+		Version:           pluginVersion,
+		DataDir:           a.dataDir,
+		Settings:          settingsView(settings),
+		Providers:         providers,
+		ActiveBatch:       a.activeStatus(),
+		LatestBatch:       latest,
+		CheckinSites:      sites,
+		ActiveCheckin:     a.activeCheckinStatus(),
+		LatestCheckinLogs: logs,
 	}, nil
 }
 
@@ -99,6 +149,7 @@ func (a *application) updateSettings(ctx context.Context, update SettingsUpdate)
 		return SettingsView{}, errUpdate
 	}
 	a.notifyScheduler()
+	a.notifyCheckinScheduler()
 	return settingsView(settings), nil
 }
 
@@ -119,6 +170,9 @@ func (a *application) replaceProviders(ctx context.Context, inputs []ProviderInp
 	defer a.mu.Unlock()
 	if a.active != nil {
 		return nil, errRefreshRunning
+	}
+	if a.checkinActive != nil {
+		return nil, errCheckinRunning
 	}
 	return a.store.replaceProviders(ctx, normalized)
 }
@@ -175,11 +229,20 @@ func (a *application) startRefreshWithDone(ctx context.Context, trigger string, 
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.startRefreshLocked(ctx, trigger, ids)
+}
+
+func (a *application) startRefreshLocked(ctx context.Context, trigger string, ids []string) (BatchStatus, <-chan struct{}, error) {
 	if errContext := a.ctx.Err(); errContext != nil {
 		return BatchStatus{}, nil, errors.New("plugin is shutting down")
 	}
 	if a.active != nil {
 		return BatchStatus{}, a.active.done, errRefreshRunning
+	}
+	if a.startRefreshHook != nil {
+		if errHook := a.startRefreshHook(trigger, ids); errHook != nil {
+			return BatchStatus{}, nil, errHook
+		}
 	}
 	settings, errSettings := a.store.settings(ctx)
 	if errSettings != nil {
@@ -293,6 +356,7 @@ func (a *application) runBatch(active *activeBatch, providers []ProviderSecret, 
 		a.active = nil
 	}
 	close(active.done)
+	a.drainPendingRefreshLocked()
 	a.mu.Unlock()
 }
 
@@ -478,6 +542,372 @@ func (a *application) notifyScheduler() {
 	}
 }
 
+func (a *application) notifyCheckinScheduler() {
+	select {
+	case a.checkinNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (a *application) activeCheckinStatus() *CheckinBatchStatus {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.checkinActive == nil {
+		return nil
+	}
+	copyStatus := a.checkinActive.status
+	return &copyStatus
+}
+
+func (a *application) updateCheckinSite(ctx context.Context, update CheckinSiteUpdate) (CheckinSiteView, error) {
+	update.SiteID = strings.TrimSpace(update.SiteID)
+	if update.SiteID == "" {
+		return CheckinSiteView{}, errors.New("site_id is required")
+	}
+	if update.ProtocolMode != nil {
+		mode := strings.TrimSpace(*update.ProtocolMode)
+		if !isValidCheckinProtocolMode(mode) {
+			return CheckinSiteView{}, errors.New("invalid check-in protocol_mode")
+		}
+		update.ProtocolMode = &mode
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.checkinActive != nil {
+		return CheckinSiteView{}, errCheckinRunning
+	}
+	return a.store.updateCheckinSite(ctx, update)
+}
+
+func (a *application) checkinLogs(ctx context.Context, siteID string, limit int, beforeID int64) ([]CheckinLogEntry, error) {
+	siteID = strings.TrimSpace(siteID)
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		return nil, errors.New("check-in logs limit cannot exceed 200")
+	}
+	if beforeID < 0 {
+		return nil, errors.New("before_id must not be negative")
+	}
+	return a.store.checkinLogs(ctx, siteID, limit, beforeID)
+}
+
+func (a *application) startCheckin(ctx context.Context, trigger string, siteIDs []string) (CheckinBatchStatus, error) {
+	status, _, errStart := a.startCheckinWithDone(ctx, trigger, siteIDs, "")
+	return status, errStart
+}
+
+func (a *application) startCheckinWithDone(ctx context.Context, trigger string, siteIDs []string, scheduledSlot string) (CheckinBatchStatus, <-chan struct{}, error) {
+	ids, errIDs := normalizeCheckinSiteIDs(siteIDs)
+	if errIDs != nil {
+		return CheckinBatchStatus{}, nil, errIDs
+	}
+	if trigger != "manual" && trigger != "auto" {
+		return CheckinBatchStatus{}, nil, errors.New("invalid check-in trigger")
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if errContext := a.ctx.Err(); errContext != nil {
+		return CheckinBatchStatus{}, nil, errors.New("plugin is shutting down")
+	}
+	if a.checkinActive != nil {
+		return CheckinBatchStatus{}, a.checkinActive.done, errCheckinRunning
+	}
+
+	settings, errSettings := a.store.settings(ctx)
+	if errSettings != nil {
+		return CheckinBatchStatus{}, nil, errSettings
+	}
+	siteProxies, errProxies := a.store.siteProxyURLs(ctx)
+	if errProxies != nil {
+		return CheckinBatchStatus{}, nil, errProxies
+	}
+	batchID, errID := newUUID()
+	if errID != nil {
+		return CheckinBatchStatus{}, nil, errID
+	}
+	if scheduledSlot == "" {
+		scheduledSlot = a.nowFunc().UTC().Format("2006-01-02 15:04")
+	}
+	sites, err := a.store.claimCheckinSites(ctx, scheduledSlot, trigger, ids)
+	if err != nil {
+		return CheckinBatchStatus{}, nil, err
+	}
+	if len(sites) == 0 {
+		return CheckinBatchStatus{}, nil, errNoCheckinSites
+	}
+	status := CheckinBatchStatus{
+		ID:        batchID,
+		Trigger:   trigger,
+		Status:    "running",
+		StartedAt: time.Now().UTC(),
+		Total:     len(sites),
+	}
+	active := &activeCheckinBatch{
+		status: status,
+		done:   make(chan struct{}),
+	}
+	a.checkinActive = active
+	exec := a.checkinExec
+	a.wg.Add(1)
+	go a.runCheckinBatch(active, exec, sites, siteProxies, settings)
+	return status, active.done, nil
+}
+
+type checkinWorkerOutcome struct {
+	result      CheckinResult
+	providerIDs []string
+}
+
+func (a *application) runCheckinBatch(active *activeCheckinBatch, exec checkinExecutor, sites []CheckinSiteSecret, siteProxies map[string]string, settings Settings) {
+	defer a.wg.Done()
+	batchID := active.status.ID
+	trigger := active.status.Trigger
+	workers := settings.Concurrency
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(sites) {
+		workers = len(sites)
+	}
+
+	jobs := make(chan CheckinSiteSecret, len(sites))
+	outcomes := make(chan checkinWorkerOutcome, len(sites))
+	for _, site := range sites {
+		jobs <- site
+	}
+	close(jobs)
+
+	var workersWG sync.WaitGroup
+	workersWG.Add(workers)
+	for range workers {
+		go func() {
+			defer workersWG.Done()
+			for site := range jobs {
+				proxyURL := strings.TrimSpace(siteProxies[site.Origin])
+				if proxyURL == "" {
+					proxyURL = strings.TrimSpace(settings.GlobalProxy)
+				}
+				res := exec.Execute(a.ctx, site, proxyURL, settings)
+				res.SiteID = site.ID
+				if res.ObservedAt.IsZero() {
+					res.ObservedAt = time.Now().UTC()
+				}
+				if !isConcreteCheckinProtocol(res.Protocol) {
+					res.Protocol = ""
+				}
+				if !isConcreteCheckinProtocol(res.DetectedProtocol) {
+					res.DetectedProtocol = ""
+				}
+				res.Unit = sanitizeCheckinText(res.Unit, site.Token, proxyURL, maxCheckinUnitLength, settings.GlobalProxy)
+				res.Message = sanitizeCheckinText(res.Message, site.Token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+				res.Error = sanitizeCheckinText(res.Error, site.Token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+
+				if errSave := a.store.recordCheckinResult(context.Background(), batchID, trigger, res); errSave != nil {
+					res.Status = checkinStatusFailed
+					res.Error = "failed to persist check-in result"
+				}
+				outcomes <- checkinWorkerOutcome{
+					result:      res,
+					providerIDs: site.ProviderIDs,
+				}
+			}
+		}()
+	}
+	go func() {
+		workersWG.Wait()
+		close(outcomes)
+	}()
+
+	var (
+		refreshProviderIDs []string
+		seenRefresh        = make(map[string]struct{})
+	)
+	for outcome := range outcomes {
+		succeeded := outcome.result.Status == checkinStatusSuccess || outcome.result.Status == checkinStatusAlreadyCheckedIn
+		if outcome.result.Status == checkinStatusSuccess {
+			for _, pid := range outcome.providerIDs {
+				if _, ok := seenRefresh[pid]; !ok {
+					seenRefresh[pid] = struct{}{}
+					refreshProviderIDs = append(refreshProviderIDs, pid)
+				}
+			}
+		}
+		a.mu.Lock()
+		if a.checkinActive == active {
+			a.checkinActive.status.Completed++
+			if succeeded {
+				a.checkinActive.status.Succeeded++
+			} else {
+				a.checkinActive.status.Failed++
+			}
+		}
+		a.mu.Unlock()
+	}
+
+	finished := time.Now().UTC()
+	a.mu.Lock()
+	final := active.status
+	final.FinishedAt = &finished
+	switch {
+	case a.ctx.Err() != nil:
+		final.Status = "cancelled"
+	case final.Failed > 0:
+		final.Status = "completed_with_errors"
+	default:
+		final.Status = "completed"
+	}
+	active.status = final
+	if a.checkinActive == active {
+		a.checkinActive = nil
+	}
+	close(active.done)
+	if len(refreshProviderIDs) > 0 && a.ctx.Err() == nil {
+		a.enqueueFollowupRefreshLocked(refreshProviderIDs)
+	}
+	a.mu.Unlock()
+}
+
+func (a *application) enqueueFollowupRefreshLocked(ids []string) {
+	if len(ids) == 0 || a.ctx.Err() != nil {
+		return
+	}
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			a.pendingRefreshIDs[trimmed] = struct{}{}
+		}
+	}
+	a.drainPendingRefreshLocked()
+}
+
+func (a *application) drainPendingRefreshLocked() {
+	if len(a.pendingRefreshIDs) == 0 || a.ctx.Err() != nil || a.active != nil {
+		return
+	}
+	existingIDs, errIDs := a.store.providerIDs(a.ctx)
+	if errIDs != nil {
+		a.schedulePendingRefreshRetryLocked()
+		return
+	}
+	validSet := make(map[string]struct{}, len(existingIDs))
+	for _, id := range existingIDs {
+		validSet[id] = struct{}{}
+	}
+	batchIDs := make([]string, 0, len(a.pendingRefreshIDs))
+	for id := range a.pendingRefreshIDs {
+		if _, ok := validSet[id]; ok {
+			batchIDs = append(batchIDs, id)
+		} else {
+			delete(a.pendingRefreshIDs, id)
+		}
+	}
+	if len(batchIDs) == 0 {
+		return
+	}
+	sort.Strings(batchIDs)
+	_, _, errStart := a.startRefreshLocked(a.ctx, "auto", batchIDs)
+	if errStart == nil || errors.Is(errStart, errNoProviders) {
+		for _, id := range batchIDs {
+			delete(a.pendingRefreshIDs, id)
+		}
+		return
+	}
+	if errors.Is(errStart, errRefreshRunning) {
+		return
+	}
+	a.schedulePendingRefreshRetryLocked()
+}
+
+func (a *application) schedulePendingRefreshRetryLocked() {
+	if a.pendingRefreshRetryScheduled || a.ctx.Err() != nil {
+		return
+	}
+	delay := a.pendingRefreshRetryDelay
+	if delay <= 0 {
+		delay = 5 * time.Second
+	}
+	a.pendingRefreshRetryScheduled = true
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-a.ctx.Done():
+			a.mu.Lock()
+			a.pendingRefreshRetryScheduled = false
+			a.mu.Unlock()
+			return
+		case <-timer.C:
+		}
+		a.mu.Lock()
+		a.pendingRefreshRetryScheduled = false
+		a.drainPendingRefreshLocked()
+		a.mu.Unlock()
+	}()
+}
+
+func resolveCheckinLocation(settings Settings) *time.Location {
+	for _, candidate := range []string{settings.CheckinTimezone, settings.CleanupTimezone, settings.UsageTimezone} {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			if loaded, errLoad := time.LoadLocation(trimmed); errLoad == nil {
+				return loaded
+			}
+		}
+	}
+	return time.Local
+}
+
+func (a *application) runCheckinTick(now time.Time) (<-chan struct{}, bool) {
+	if a.ctx.Err() != nil {
+		return nil, false
+	}
+	settings, errSettings := a.store.settings(a.ctx)
+	if errSettings != nil || !settings.CheckinAutoEnabled {
+		return nil, false
+	}
+	loc := resolveCheckinLocation(settings)
+	localNow := now.In(loc)
+	hhmm := localNow.Format("15:04")
+	matched := false
+	for _, target := range settings.CheckinScheduleTimes {
+		if target == hhmm {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return nil, false
+	}
+	slot := now.UTC().Format("2006-01-02 15:04")
+	_, done, errStart := a.startCheckinWithDone(a.ctx, "auto", nil, slot)
+	if errStart != nil {
+		return nil, false
+	}
+	return done, true
+}
+
+func (a *application) runCheckinScheduler() {
+	defer a.wg.Done()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-a.checkinNotify:
+		case <-ticker.C:
+		}
+		if a.ctx.Err() != nil {
+			return
+		}
+		a.runCheckinTick(a.nowFunc())
+	}
+}
+
 func validateSettingsUpdate(update *SettingsUpdate) error {
 	if update.Concurrency != nil && (*update.Concurrency < 1 || *update.Concurrency > 32) {
 		return errors.New("concurrency must be between 1 and 32")
@@ -551,7 +981,66 @@ func validateSettingsUpdate(update *SettingsUpdate) error {
 		}
 		*update.GlobalProxy = normalized
 	}
+	if update.CheckinScheduleTimes != nil {
+		normalizedTimes, errTimes := normalizeCheckinScheduleTimes(*update.CheckinScheduleTimes)
+		if errTimes != nil {
+			return errTimes
+		}
+		*update.CheckinScheduleTimes = normalizedTimes
+	}
+	if update.CheckinTimezone != nil {
+		*update.CheckinTimezone = strings.TrimSpace(*update.CheckinTimezone)
+		if *update.CheckinTimezone != "" {
+			if len(*update.CheckinTimezone) > 100 {
+				return errors.New("checkin_timezone must not exceed 100 characters")
+			}
+			if _, errTimezone := time.LoadLocation(*update.CheckinTimezone); errTimezone != nil {
+				return errors.New("checkin_timezone must be a valid IANA timezone")
+			}
+		}
+	}
 	return nil
+}
+
+func normalizeCheckinScheduleTimes(times []string) ([]string, error) {
+	if len(times) == 0 {
+		return nil, errors.New("checkin_schedule_times must contain at least one HH:MM time")
+	}
+	seen := make(map[string]struct{}, len(times))
+	out := make([]string, 0, len(times))
+	for _, raw := range times {
+		trimmed := strings.TrimSpace(raw)
+		if !checkinTimePattern.MatchString(trimmed) {
+			return nil, fmt.Errorf("checkin_schedule_times entry %q must use 24-hour HH:MM format", raw)
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func normalizeCheckinSiteIDs(ids []string) ([]string, error) {
+	if len(ids) > maxProviders {
+		return nil, fmt.Errorf("at most %d check-in site IDs can be triggered", maxProviders)
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil, errors.New("site ID must not be empty")
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return nil, errors.New("site IDs must be unique")
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func validateUsageDateRange(startDate, endDate string) error {

@@ -37,7 +37,7 @@ const (
 	methodManagementHandle   = "management.handle"
 )
 
-var pluginVersion = "0.3.3.1-dev"
+var pluginVersion = "0.3.3.2-dev"
 
 //go:embed web/index.html
 var webAssets embed.FS
@@ -178,6 +178,9 @@ func handlePluginMethod(app *application, method string, request []byte) ([]byte
 				{Method: http.MethodPost, Path: apiPathPrefix + "/refresh", Description: "Start a Sub2API balance refresh."},
 				{Method: http.MethodGet, Path: apiPathPrefix + "/history", Description: "Read Sub2API balance history."},
 				{Method: http.MethodPost, Path: apiPathPrefix + "/cleanup", Description: "Delete selected Sub2API balance history."},
+				{Method: http.MethodPut, Path: apiPathPrefix + "/checkin/site", Description: "Update Sub2API daily check-in site settings."},
+				{Method: http.MethodPost, Path: apiPathPrefix + "/checkin/run", Description: "Start Sub2API daily check-in."},
+				{Method: http.MethodGet, Path: apiPathPrefix + "/checkin/logs", Description: "Read Sub2API daily check-in logs."},
 			},
 			Resources: []resourceRoute{{
 				Path:        resourcePath,
@@ -229,7 +232,7 @@ func handleManagement(app *application, req managementRequest) managementRespons
 			return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
 		}
 		providers, errReplace := app.replaceProviders(context.Background(), body.Providers)
-		if errors.Is(errReplace, errRefreshRunning) {
+		if errors.Is(errReplace, errRefreshRunning) || errors.Is(errReplace, errCheckinRunning) {
 			return jsonErrorResponse(http.StatusConflict, errReplace.Error())
 		}
 		if errReplace != nil {
@@ -298,6 +301,54 @@ func handleManagement(app *application, req managementRequest) managementRespons
 			return jsonErrorResponse(http.StatusBadRequest, errCleanup.Error())
 		}
 		return jsonResponse(http.StatusOK, map[string]any{"deleted": deleted})
+
+	case req.Method == http.MethodPut && path == apiPathPrefix+"/checkin/site":
+		var update CheckinSiteUpdate
+		if errDecode := decodeJSONBody(req.Body, &update); errDecode != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
+		}
+		site, errSite := app.updateCheckinSite(context.Background(), update)
+		if errors.Is(errSite, errCheckinRunning) {
+			return jsonErrorResponse(http.StatusConflict, errSite.Error())
+		}
+		if errSite != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errSite.Error())
+		}
+		return jsonResponse(http.StatusOK, map[string]any{"site": site})
+
+	case req.Method == http.MethodPost && path == apiPathPrefix+"/checkin/run":
+		var body struct {
+			SiteIDs []string `json:"site_ids"`
+		}
+		if len(bytes.TrimSpace(req.Body)) > 0 {
+			if errDecode := decodeJSONBody(req.Body, &body); errDecode != nil {
+				return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
+			}
+		}
+		batch, errStart := app.startCheckin(context.Background(), "manual", body.SiteIDs)
+		if errors.Is(errStart, errCheckinRunning) || errors.Is(errStart, errCheckinSameMinute) {
+			return jsonErrorResponse(http.StatusConflict, errStart.Error())
+		}
+		if errStart != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errStart.Error())
+		}
+		return jsonResponse(http.StatusAccepted, batch)
+
+	case req.Method == http.MethodGet && path == apiPathPrefix+"/checkin/logs":
+		siteID := req.Query.Get("site_id")
+		limit, errLimit := parseOptionalInt(req.Query.Get("limit"), 50)
+		if errLimit != nil {
+			return jsonErrorResponse(http.StatusBadRequest, "limit must be an integer")
+		}
+		beforeID, errBefore := parseOptionalInt64(req.Query.Get("before_id"), 0)
+		if errBefore != nil {
+			return jsonErrorResponse(http.StatusBadRequest, "before_id must be an integer")
+		}
+		logs, errLogs := app.checkinLogs(context.Background(), siteID, limit, beforeID)
+		if errLogs != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errLogs.Error())
+		}
+		return jsonResponse(http.StatusOK, map[string]any{"logs": logs})
 	default:
 		return jsonErrorResponse(http.StatusNotFound, "plugin route not found")
 	}

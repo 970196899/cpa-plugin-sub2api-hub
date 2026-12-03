@@ -18,7 +18,7 @@ import (
 const (
 	databaseFileName     = "sub2api-hub.db"
 	timeFormat           = time.RFC3339Nano
-	currentSchemaVersion = 5
+	currentSchemaVersion = 6
 )
 
 type store struct {
@@ -97,6 +97,9 @@ CREATE TABLE IF NOT EXISTS settings (
     cleanup_days INTEGER NOT NULL DEFAULT 30,
     cleanup_timezone TEXT NOT NULL DEFAULT '',
     cleanup_provider_ids TEXT NOT NULL DEFAULT '[]',
+    checkin_auto_enabled INTEGER NOT NULL DEFAULT 0,
+    checkin_schedule_times TEXT NOT NULL DEFAULT '["08:30","12:05"]',
+    checkin_timezone TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS providers (
@@ -142,10 +145,45 @@ CREATE TABLE IF NOT EXISTS balance_history (
     billing_error TEXT NOT NULL DEFAULT '',
     error TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS checkin_sites (
+    id TEXT PRIMARY KEY,
+    origin TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    protocol_mode TEXT NOT NULL DEFAULT 'auto',
+    detected_protocol TEXT NOT NULL DEFAULT '',
+    token_cipher BLOB,
+    token_fingerprint TEXT NOT NULL DEFAULT '',
+    last_status TEXT NOT NULL DEFAULT '',
+    last_message TEXT NOT NULL DEFAULT '',
+    last_reward REAL,
+    last_unit TEXT NOT NULL DEFAULT '',
+    last_checkin_at TEXT,
+    last_scheduled_slot TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS checkin_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id TEXT NOT NULL,
+    site_id TEXT NOT NULL REFERENCES checkin_sites(id) ON DELETE CASCADE,
+    trigger_type TEXT NOT NULL,
+    protocol TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    reward REAL,
+    unit TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    observed_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_balance_history_provider_id_id
     ON balance_history(provider_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_balance_history_batch_id
     ON balance_history(batch_id);
+CREATE INDEX IF NOT EXISTS idx_checkin_logs_site_id_id
+    ON checkin_logs(site_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_checkin_logs_id
+    ON checkin_logs(id DESC);
 INSERT OR IGNORE INTO settings (
     id, concurrency, timeout_seconds, auto_refresh,
     refresh_interval_minutes, updated_at
@@ -170,6 +208,9 @@ INSERT OR IGNORE INTO settings (
 		{table: "settings", column: "cleanup_timezone", statement: "ALTER TABLE settings ADD COLUMN cleanup_timezone TEXT NOT NULL DEFAULT ''"},
 		{table: "settings", column: "cleanup_provider_ids", statement: "ALTER TABLE settings ADD COLUMN cleanup_provider_ids TEXT NOT NULL DEFAULT '[]'"},
 		{table: "settings", column: "retry_count", statement: "ALTER TABLE settings ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0"},
+		{table: "settings", column: "checkin_auto_enabled", statement: "ALTER TABLE settings ADD COLUMN checkin_auto_enabled INTEGER NOT NULL DEFAULT 0"},
+		{table: "settings", column: "checkin_schedule_times", statement: `ALTER TABLE settings ADD COLUMN checkin_schedule_times TEXT NOT NULL DEFAULT '["08:30","12:05"]'`},
+		{table: "settings", column: "checkin_timezone", statement: "ALTER TABLE settings ADD COLUMN checkin_timezone TEXT NOT NULL DEFAULT ''"},
 		{table: "balance_history", column: "usage_query_json", statement: "ALTER TABLE balance_history ADD COLUMN usage_query_json BLOB"},
 		{table: "balance_history", column: "billing_json", statement: "ALTER TABLE balance_history ADD COLUMN billing_json BLOB"},
 		{table: "balance_history", column: "billing_error", statement: "ALTER TABLE balance_history ADD COLUMN billing_error TEXT NOT NULL DEFAULT ''"},
@@ -185,6 +226,9 @@ INSERT OR IGNORE INTO settings (
 		if _, errAlter := s.db.ExecContext(ctx, migration.statement); errAlter != nil {
 			return fmt.Errorf("migrate SQLite schema to version %d: %w", currentSchemaVersion, errAlter)
 		}
+	}
+	if errSync := s.syncCheckinSitesWithProviders(ctx); errSync != nil {
+		return errSync
 	}
 	if _, errVersion := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); errVersion != nil {
 		return fmt.Errorf("write SQLite schema version: %w", errVersion)
@@ -229,22 +273,26 @@ func (s *store) settings(ctx context.Context) (Settings, error) {
 SELECT global_proxy_cipher, concurrency, timeout_seconds, retry_count, auto_refresh,
        refresh_interval_minutes, usage_days, usage_start_date, usage_end_date,
        usage_timezone, cleanup_auto_enabled, cleanup_hour, cleanup_days,
-       cleanup_timezone, cleanup_provider_ids, updated_at
+       cleanup_timezone, cleanup_provider_ids,
+       checkin_auto_enabled, checkin_schedule_times, checkin_timezone, updated_at
 FROM settings WHERE id = 1`), s.cipher)
 }
 
 func scanSettings(row *sql.Row, secret *secretCipher) (Settings, error) {
 	var (
-		out                Settings
-		proxy              []byte
-		auto               int
-		cleanupAuto        int
-		cleanupProviderIDs string
-		updatedRaw         string
+		out                  Settings
+		proxy                []byte
+		auto                 int
+		cleanupAuto          int
+		cleanupProviderIDs   string
+		checkinAuto          int
+		checkinScheduleTimes string
+		updatedRaw           string
 	)
 	if errScan := row.Scan(&proxy, &out.Concurrency, &out.TimeoutSeconds, &out.RetryCount, &auto, &out.RefreshIntervalMinutes,
 		&out.UsageDays, &out.UsageStartDate, &out.UsageEndDate, &out.UsageTimezone, &cleanupAuto, &out.CleanupHour,
-		&out.CleanupDays, &out.CleanupTimezone, &cleanupProviderIDs, &updatedRaw); errScan != nil {
+		&out.CleanupDays, &out.CleanupTimezone, &cleanupProviderIDs,
+		&checkinAuto, &checkinScheduleTimes, &out.CheckinTimezone, &updatedRaw); errScan != nil {
 		return Settings{}, fmt.Errorf("read settings: %w", errScan)
 	}
 	if len(proxy) > 0 {
@@ -256,10 +304,19 @@ func scanSettings(row *sql.Row, secret *secretCipher) (Settings, error) {
 	}
 	out.AutoRefresh = auto != 0
 	out.CleanupAutoEnabled = cleanupAuto != 0
+	out.CheckinAutoEnabled = checkinAuto != 0
 	if strings.TrimSpace(cleanupProviderIDs) != "" {
 		if errJSON := json.Unmarshal([]byte(cleanupProviderIDs), &out.CleanupProviderIDs); errJSON != nil {
 			return Settings{}, fmt.Errorf("decode cleanup provider IDs: %w", errJSON)
 		}
+	}
+	if strings.TrimSpace(checkinScheduleTimes) != "" {
+		if errJSON := json.Unmarshal([]byte(checkinScheduleTimes), &out.CheckinScheduleTimes); errJSON != nil {
+			return Settings{}, fmt.Errorf("decode check-in schedule times: %w", errJSON)
+		}
+	}
+	if len(out.CheckinScheduleTimes) == 0 {
+		out.CheckinScheduleTimes = defaultCheckinScheduleTimes()
 	}
 	if out.CleanupHour == 0 && out.CleanupDays == 0 {
 		out.CleanupHour = defaultCleanupHour
@@ -320,6 +377,15 @@ func (s *store) updateSettings(ctx context.Context, update SettingsUpdate) (Sett
 	if update.CleanupProviderIDs != nil {
 		current.CleanupProviderIDs = append([]string(nil), (*update.CleanupProviderIDs)...)
 	}
+	if update.CheckinAutoEnabled != nil {
+		current.CheckinAutoEnabled = *update.CheckinAutoEnabled
+	}
+	if update.CheckinScheduleTimes != nil {
+		current.CheckinScheduleTimes = append([]string(nil), (*update.CheckinScheduleTimes)...)
+	}
+	if update.CheckinTimezone != nil {
+		current.CheckinTimezone = strings.TrimSpace(*update.CheckinTimezone)
+	}
 	if update.GlobalProxy != nil {
 		current.GlobalProxy = strings.TrimSpace(*update.GlobalProxy)
 	}
@@ -340,16 +406,25 @@ func (s *store) updateSettings(ctx context.Context, update SettingsUpdate) (Sett
 	if errProviderIDs != nil {
 		return Settings{}, fmt.Errorf("encode cleanup provider IDs: %w", errProviderIDs)
 	}
+	if len(current.CheckinScheduleTimes) == 0 {
+		current.CheckinScheduleTimes = defaultCheckinScheduleTimes()
+	}
+	scheduleTimesJSON, errScheduleTimes := json.Marshal(current.CheckinScheduleTimes)
+	if errScheduleTimes != nil {
+		return Settings{}, fmt.Errorf("encode check-in schedule times: %w", errScheduleTimes)
+	}
 	_, errUpdate := s.db.ExecContext(ctx, `
 UPDATE settings
 SET global_proxy_cipher = ?, concurrency = ?, timeout_seconds = ?, retry_count = ?, auto_refresh = ?,
     refresh_interval_minutes = ?, usage_days = ?, usage_start_date = ?, usage_end_date = ?,
     usage_timezone = ?, cleanup_auto_enabled = ?, cleanup_hour = ?, cleanup_days = ?,
-    cleanup_timezone = ?, cleanup_provider_ids = ?, updated_at = ?
+    cleanup_timezone = ?, cleanup_provider_ids = ?,
+    checkin_auto_enabled = ?, checkin_schedule_times = ?, checkin_timezone = ?, updated_at = ?
 WHERE id = 1`, proxyCipher, current.Concurrency, current.TimeoutSeconds, current.RetryCount, boolInt(current.AutoRefresh),
 		current.RefreshIntervalMinutes, current.UsageDays, current.UsageStartDate, current.UsageEndDate,
 		current.UsageTimezone, boolInt(current.CleanupAutoEnabled), current.CleanupHour, current.CleanupDays,
-		current.CleanupTimezone, string(providerIDsJSON), current.UpdatedAt.Format(timeFormat))
+		current.CleanupTimezone, string(providerIDsJSON),
+		boolInt(current.CheckinAutoEnabled), string(scheduleTimesJSON), current.CheckinTimezone, current.UpdatedAt.Format(timeFormat))
 	if errUpdate != nil {
 		return Settings{}, fmt.Errorf("update settings: %w", errUpdate)
 	}
@@ -469,6 +544,9 @@ ON CONFLICT(id) DO UPDATE SET
 
 	if errDelete := deleteProvidersExcept(ctx, tx, kept); errDelete != nil {
 		return nil, errDelete
+	}
+	if errSync := syncCheckinSitesTx(ctx, tx, now); errSync != nil {
+		return nil, errSync
 	}
 	if errCommit := tx.Commit(); errCommit != nil {
 		return nil, fmt.Errorf("commit provider update: %w", errCommit)
@@ -893,6 +971,636 @@ func scanSnapshot(row rowScanner) (BalanceSnapshot, error) {
 	return out, nil
 }
 
+func siteAAD(id, field string) string {
+	return "checkin-site:" + id + ":" + field
+}
+
+func (s *store) syncCheckinSitesWithProviders(ctx context.Context) error {
+	tx, errBegin := s.db.BeginTx(ctx, nil)
+	if errBegin != nil {
+		return fmt.Errorf("begin check-in site sync: %w", errBegin)
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().UTC().Format(timeFormat)
+	if errSync := syncCheckinSitesTx(ctx, tx, now); errSync != nil {
+		return errSync
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("commit check-in site sync: %w", errCommit)
+	}
+	return nil
+}
+
+func syncCheckinSitesTx(ctx context.Context, tx *sql.Tx, now string) error {
+	rows, errQuery := tx.QueryContext(ctx, `SELECT id, name, base_url FROM providers ORDER BY name COLLATE NOCASE, id`)
+	if errQuery != nil {
+		return fmt.Errorf("query providers for check-in sync: %w", errQuery)
+	}
+	type providerBrief struct {
+		id      string
+		name    string
+		baseURL string
+	}
+	var providers []providerBrief
+	for rows.Next() {
+		var item providerBrief
+		if errScan := rows.Scan(&item.id, &item.name, &item.baseURL); errScan != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan provider for check-in sync: %w", errScan)
+		}
+		providers = append(providers, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate providers for check-in sync: %w", errRows)
+	}
+	_ = rows.Close()
+
+	var originOrder []string
+	originNames := make(map[string]string)
+	for _, p := range providers {
+		origin, errOrigin := normalizeSiteOrigin(p.baseURL)
+		if errOrigin != nil {
+			continue
+		}
+		if _, seen := originNames[origin]; !seen {
+			originOrder = append(originOrder, origin)
+			name := strings.TrimSpace(p.name)
+			if name == "" {
+				name = origin
+			}
+			originNames[origin] = name
+		}
+	}
+
+	siteRows, errSites := tx.QueryContext(ctx, `SELECT id, origin, name FROM checkin_sites`)
+	if errSites != nil {
+		return fmt.Errorf("query check-in sites: %w", errSites)
+	}
+	type existingSite struct {
+		id     string
+		origin string
+		name   string
+	}
+	var existing []existingSite
+	existingByOrigin := make(map[string]existingSite)
+	for siteRows.Next() {
+		var item existingSite
+		if errScan := siteRows.Scan(&item.id, &item.origin, &item.name); errScan != nil {
+			_ = siteRows.Close()
+			return fmt.Errorf("scan check-in site: %w", errScan)
+		}
+		existing = append(existing, item)
+		existingByOrigin[item.origin] = item
+	}
+	if errRows := siteRows.Err(); errRows != nil {
+		_ = siteRows.Close()
+		return fmt.Errorf("iterate check-in sites: %w", errRows)
+	}
+	_ = siteRows.Close()
+
+	for _, site := range existing {
+		defaultName, keep := originNames[site.origin]
+		if !keep {
+			if _, errDel := tx.ExecContext(ctx, `DELETE FROM checkin_sites WHERE id = ?`, site.id); errDel != nil {
+				return fmt.Errorf("delete orphaned check-in site %q: %w", site.origin, errDel)
+			}
+			continue
+		}
+		if strings.TrimSpace(site.name) == "" && defaultName != "" {
+			if _, errUpd := tx.ExecContext(ctx, `UPDATE checkin_sites SET name = ?, updated_at = ? WHERE id = ?`, defaultName, now, site.id); errUpd != nil {
+				return fmt.Errorf("update check-in site name %q: %w", site.origin, errUpd)
+			}
+		}
+	}
+
+	for _, origin := range originOrder {
+		if _, exists := existingByOrigin[origin]; exists {
+			continue
+		}
+		id, errID := newUUID()
+		if errID != nil {
+			return errID
+		}
+		if _, errIns := tx.ExecContext(ctx, `
+INSERT INTO checkin_sites (id, origin, name, enabled, protocol_mode, created_at, updated_at)
+VALUES (?, ?, ?, 0, ?, ?, ?)`, id, origin, originNames[origin], checkinProtocolAuto, now, now); errIns != nil {
+			return fmt.Errorf("create check-in site %q: %w", origin, errIns)
+		}
+	}
+	return nil
+}
+
+type originProviderMapping struct {
+	ids   []string
+	names []string
+}
+
+type rowsQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadOriginProviders(ctx context.Context, db rowsQuerier) (map[string]originProviderMapping, error) {
+	rows, errQuery := db.QueryContext(ctx, `SELECT id, name, base_url FROM providers ORDER BY name COLLATE NOCASE, id`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query providers for origin mapping: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]originProviderMapping)
+	for rows.Next() {
+		var id, name, baseURL string
+		if errScan := rows.Scan(&id, &name, &baseURL); errScan != nil {
+			return nil, fmt.Errorf("scan provider origin mapping: %w", errScan)
+		}
+		origin, errOrigin := normalizeSiteOrigin(baseURL)
+		if errOrigin != nil {
+			continue
+		}
+		m := out[origin]
+		m.ids = append(m.ids, id)
+		m.names = append(m.names, name)
+		out[origin] = m
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate provider origin mapping: %w", errRows)
+	}
+	return out, nil
+}
+
+func (s *store) checkinSiteViews(ctx context.Context) ([]CheckinSiteView, error) {
+	return s.queryCheckinSiteViews(ctx, nil)
+}
+
+func (s *store) queryCheckinSiteViews(ctx context.Context, siteIDs []string) ([]CheckinSiteView, error) {
+	originMap, errMap := loadOriginProviders(ctx, s.db)
+	if errMap != nil {
+		return nil, errMap
+	}
+	query := `
+SELECT id, origin, name, enabled, protocol_mode, detected_protocol, token_cipher,
+       last_status, last_message, last_reward, last_unit, last_checkin_at,
+       last_scheduled_slot, created_at, updated_at
+FROM checkin_sites`
+	var args []any
+	if len(siteIDs) > 0 {
+		marks := make([]string, len(siteIDs))
+		args = make([]any, len(siteIDs))
+		for i, id := range siteIDs {
+			marks[i] = "?"
+			args[i] = id
+		}
+		query += " WHERE id IN (" + strings.Join(marks, ",") + ")"
+	}
+	query += " ORDER BY name COLLATE NOCASE, origin"
+	rows, errQuery := s.db.QueryContext(ctx, query, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query check-in site views: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	views := make([]CheckinSiteView, 0)
+	for rows.Next() {
+		var (
+			item          CheckinSiteView
+			enabled       int
+			tokenCipher   []byte
+			lastReward    sql.NullFloat64
+			lastCheckinAt sql.NullString
+			createdRaw    string
+			updatedRaw    string
+		)
+		if errScan := rows.Scan(
+			&item.ID, &item.Origin, &item.Name, &enabled, &item.ProtocolMode, &item.DetectedProtocol,
+			&tokenCipher, &item.LastStatus, &item.LastMessage, &lastReward, &item.LastUnit,
+			&lastCheckinAt, &item.LastScheduledSlot, &createdRaw, &updatedRaw,
+		); errScan != nil {
+			return nil, fmt.Errorf("scan check-in site view: %w", errScan)
+		}
+		item.Enabled = enabled != 0
+		if len(tokenCipher) > 0 {
+			token, errDecrypt := s.cipher.decrypt(tokenCipher, siteAAD(item.ID, "checkin-token"))
+			if errDecrypt != nil {
+				return nil, fmt.Errorf("decrypt check-in token for site %q: %w", item.ID, errDecrypt)
+			}
+			item.TokenConfigured = true
+			item.TokenHint = keyHint(token)
+		}
+		if lastReward.Valid {
+			val := lastReward.Float64
+			item.LastReward = &val
+		}
+		if lastCheckinAt.Valid && strings.TrimSpace(lastCheckinAt.String) != "" {
+			t, errTime := time.Parse(timeFormat, lastCheckinAt.String)
+			if errTime != nil {
+				return nil, fmt.Errorf("parse check-in timestamp: %w", errTime)
+			}
+			item.LastCheckinAt = &t
+		}
+		created, errCreated := time.Parse(timeFormat, createdRaw)
+		if errCreated != nil {
+			return nil, fmt.Errorf("parse check-in site creation time: %w", errCreated)
+		}
+		updated, errUpdated := time.Parse(timeFormat, updatedRaw)
+		if errUpdated != nil {
+			return nil, fmt.Errorf("parse check-in site update time: %w", errUpdated)
+		}
+		item.CreatedAt = created
+		item.UpdatedAt = updated
+		mapping := originMap[item.Origin]
+		item.ProviderIDs = append([]string(nil), mapping.ids...)
+		item.ProviderNames = append([]string(nil), mapping.names...)
+		views = append(views, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate check-in site views: %w", errRows)
+	}
+	return views, nil
+}
+
+func (s *store) checkinSiteSecrets(ctx context.Context, tx *sql.Tx, siteIDs []string, trigger string) ([]CheckinSiteSecret, error) {
+	originMap, errMap := loadOriginProviders(ctx, tx)
+	if errMap != nil {
+		return nil, errMap
+	}
+	query := `
+SELECT id, origin, name, enabled, protocol_mode, detected_protocol, token_cipher,
+       last_scheduled_slot, created_at, updated_at
+FROM checkin_sites`
+	var args []any
+	if len(siteIDs) > 0 {
+		marks := make([]string, len(siteIDs))
+		args = make([]any, len(siteIDs))
+		for i, id := range siteIDs {
+			marks[i] = "?"
+			args[i] = id
+		}
+		query += " WHERE id IN (" + strings.Join(marks, ",") + ")"
+	}
+	if len(siteIDs) == 0 {
+		query += " WHERE enabled = 1 AND length(token_cipher) > 0"
+		if trigger == "auto" {
+			query += " AND last_status != 'token_expired'"
+		}
+	}
+	query += " ORDER BY name COLLATE NOCASE, origin"
+	rows, errQuery := tx.QueryContext(ctx, query, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query check-in site secrets: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []CheckinSiteSecret
+	for rows.Next() {
+		var (
+			item        CheckinSiteSecret
+			enabled     int
+			tokenCipher []byte
+			createdRaw  string
+			updatedRaw  string
+		)
+		if errScan := rows.Scan(
+			&item.ID, &item.Origin, &item.Name, &enabled, &item.ProtocolMode, &item.DetectedProtocol,
+			&tokenCipher, &item.LastScheduledSlot, &createdRaw, &updatedRaw,
+		); errScan != nil {
+			return nil, fmt.Errorf("scan check-in site secret: %w", errScan)
+		}
+		item.Enabled = enabled != 0
+		if len(tokenCipher) > 0 {
+			token, errDecrypt := s.cipher.decrypt(tokenCipher, siteAAD(item.ID, "checkin-token"))
+			if errDecrypt != nil {
+				return nil, fmt.Errorf("decrypt check-in token for site %q: %w", item.ID, errDecrypt)
+			}
+			item.Token = token
+		}
+		created, errCreated := time.Parse(timeFormat, createdRaw)
+		if errCreated != nil {
+			return nil, fmt.Errorf("parse check-in site creation time: %w", errCreated)
+		}
+		updated, errUpdated := time.Parse(timeFormat, updatedRaw)
+		if errUpdated != nil {
+			return nil, fmt.Errorf("parse check-in site update time: %w", errUpdated)
+		}
+		item.CreatedAt = created
+		item.UpdatedAt = updated
+		mapping := originMap[item.Origin]
+		item.ProviderIDs = append([]string(nil), mapping.ids...)
+		item.ProviderNames = append([]string(nil), mapping.names...)
+		out = append(out, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate check-in site secrets: %w", errRows)
+	}
+	if len(siteIDs) > 0 && len(out) != len(siteIDs) {
+		return nil, errors.New("one or more check-in sites do not exist")
+	}
+	return out, nil
+}
+
+func (s *store) updateCheckinSite(ctx context.Context, update CheckinSiteUpdate) (CheckinSiteView, error) {
+	siteID := strings.TrimSpace(update.SiteID)
+	if siteID == "" {
+		return CheckinSiteView{}, errors.New("site_id is required")
+	}
+	if update.ProtocolMode != nil {
+		mode := strings.TrimSpace(*update.ProtocolMode)
+		if !isValidCheckinProtocolMode(mode) {
+			return CheckinSiteView{}, errors.New("invalid check-in protocol_mode")
+		}
+	}
+
+	tx, errTx := s.db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return CheckinSiteView{}, fmt.Errorf("begin check-in site update: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		enabled          int
+		protocolMode     string
+		detectedProtocol string
+		tokenCipher      []byte
+		tokenFingerprint string
+		lastStatus       string
+		lastMessage      string
+	)
+	errRow := tx.QueryRowContext(ctx, `
+SELECT enabled, protocol_mode, detected_protocol, token_cipher, token_fingerprint, last_status, last_message
+FROM checkin_sites WHERE id = ?`, siteID).Scan(
+		&enabled, &protocolMode, &detectedProtocol, &tokenCipher, &tokenFingerprint, &lastStatus, &lastMessage,
+	)
+	if errors.Is(errRow, sql.ErrNoRows) {
+		return CheckinSiteView{}, errors.New("check-in site not found")
+	}
+	if errRow != nil {
+		return CheckinSiteView{}, fmt.Errorf("read check-in site: %w", errRow)
+	}
+
+	if update.Enabled != nil {
+		enabled = boolInt(*update.Enabled)
+	}
+	if update.ProtocolMode != nil {
+		nextMode := strings.TrimSpace(*update.ProtocolMode)
+		if nextMode != protocolMode {
+			if nextMode != checkinProtocolAuto || (detectedProtocol != "" && detectedProtocol != nextMode) {
+				detectedProtocol = ""
+			}
+			if lastStatus == checkinStatusUnsupported {
+				lastStatus = ""
+				lastMessage = ""
+			}
+			protocolMode = nextMode
+		}
+	}
+	if update.Token != nil {
+		nextToken := strings.TrimSpace(*update.Token)
+		if nextToken == "" {
+			tokenCipher = nil
+			tokenFingerprint = ""
+			if lastStatus == checkinStatusTokenExpired {
+				lastStatus = ""
+				lastMessage = ""
+			}
+		} else {
+			enc, errEnc := s.cipher.encrypt(nextToken, siteAAD(siteID, "checkin-token"))
+			if errEnc != nil {
+				return CheckinSiteView{}, fmt.Errorf("encrypt check-in token: %w", errEnc)
+			}
+			tokenCipher = enc
+			tokenFingerprint = s.cipher.fingerprint(nextToken)
+			if lastStatus == checkinStatusTokenExpired {
+				lastStatus = ""
+				lastMessage = ""
+			}
+		}
+	}
+
+	now := time.Now().UTC().Format(timeFormat)
+	if _, errUpd := tx.ExecContext(ctx, `
+UPDATE checkin_sites
+SET enabled = ?, protocol_mode = ?, detected_protocol = ?, token_cipher = ?,
+    token_fingerprint = ?, last_status = ?, last_message = ?, updated_at = ?
+WHERE id = ?`,
+		enabled, protocolMode, detectedProtocol, nullableBytes(tokenCipher),
+		tokenFingerprint, lastStatus, lastMessage, now, siteID,
+	); errUpd != nil {
+		return CheckinSiteView{}, fmt.Errorf("update check-in site: %w", errUpd)
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return CheckinSiteView{}, fmt.Errorf("commit check-in site update: %w", errCommit)
+	}
+	views, errViews := s.queryCheckinSiteViews(ctx, []string{siteID})
+	if errViews != nil {
+		return CheckinSiteView{}, errViews
+	}
+	if len(views) == 0 {
+		return CheckinSiteView{}, errors.New("check-in site not found")
+	}
+	return views[0], nil
+}
+
+func (s *store) claimCheckinSites(ctx context.Context, slot, trigger string, ids []string) ([]CheckinSiteSecret, error) {
+	slot = strings.TrimSpace(slot)
+	if slot == "" {
+		return nil, errors.New("scheduled slot is required")
+	}
+	tx, errTx := s.db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return nil, fmt.Errorf("begin claim scheduled check-in sites: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	candidates, err := s.checkinSiteSecrets(ctx, tx, ids, trigger)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC().Format(timeFormat)
+	var claimed []CheckinSiteSecret
+	for _, site := range candidates {
+		if site.Token == "" {
+			return nil, errors.New("check-in token is not configured")
+		}
+		id := site.ID
+		res, errExec := tx.ExecContext(ctx, `
+UPDATE checkin_sites
+SET last_scheduled_slot = ?, updated_at = ?
+WHERE id = ? AND last_scheduled_slot != ?`,
+			slot, now, id, slot)
+		if errExec != nil {
+			return nil, fmt.Errorf("claim check-in site %q: %w", id, errExec)
+		}
+		affected, errAffected := res.RowsAffected()
+		if errAffected != nil {
+			return nil, fmt.Errorf("check claimed rows for %q: %w", id, errAffected)
+		}
+		if affected == 1 {
+			site.LastScheduledSlot = slot
+			claimed = append(claimed, site)
+		}
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return nil, fmt.Errorf("commit claimed check-in sites: %w", errCommit)
+	}
+	if trigger == "manual" && len(candidates) > 0 && len(claimed) == 0 {
+		return nil, errCheckinSameMinute
+	}
+	return claimed, nil
+}
+
+func (s *store) recordCheckinResult(ctx context.Context, batchID, trigger string, result CheckinResult) error {
+	if result.ObservedAt.IsZero() {
+		result.ObservedAt = time.Now().UTC()
+	}
+	observedRaw := result.ObservedAt.UTC().Format(timeFormat)
+	summaryMsg := result.Message
+	if summaryMsg == "" {
+		summaryMsg = result.Error
+	}
+	tx, errTx := s.db.BeginTx(ctx, nil)
+	if errTx != nil {
+		return fmt.Errorf("begin record check-in result: %w", errTx)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, errUpd := tx.ExecContext(ctx, `
+UPDATE checkin_sites
+SET detected_protocol = ?, last_status = ?, last_message = ?, last_reward = ?,
+    last_unit = ?, last_checkin_at = ?, updated_at = ?
+WHERE id = ?`,
+		result.DetectedProtocol, result.Status, summaryMsg, nullableFloat(result.Reward),
+		result.Unit, observedRaw, observedRaw, result.SiteID,
+	); errUpd != nil {
+		return fmt.Errorf("update check-in site result: %w", errUpd)
+	}
+	if _, errIns := tx.ExecContext(ctx, `
+INSERT INTO checkin_logs (
+    batch_id, site_id, trigger_type, protocol, status, reward, unit, message, error, observed_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		batchID, result.SiteID, trigger, result.Protocol, result.Status,
+		nullableFloat(result.Reward), result.Unit, result.Message, result.Error, observedRaw,
+	); errIns != nil {
+		return fmt.Errorf("insert check-in log: %w", errIns)
+	}
+	if _, errPrune := tx.ExecContext(ctx, `
+DELETE FROM checkin_logs
+WHERE id NOT IN (SELECT id FROM checkin_logs ORDER BY id DESC LIMIT ?)`, maxCheckinLogs); errPrune != nil {
+		return fmt.Errorf("prune check-in logs: %w", errPrune)
+	}
+	if errCommit := tx.Commit(); errCommit != nil {
+		return fmt.Errorf("commit check-in result: %w", errCommit)
+	}
+	return nil
+}
+
+func (s *store) checkinLogs(ctx context.Context, siteID string, limit int, beforeID int64) ([]CheckinLogEntry, error) {
+	query := `
+SELECT l.id, l.batch_id, l.site_id, COALESCE(s.origin, ''), COALESCE(s.name, ''),
+       l.trigger_type, l.protocol, l.status, l.reward, l.unit, l.message, l.error, l.observed_at
+FROM checkin_logs l
+LEFT JOIN checkin_sites s ON s.id = l.site_id`
+	var clauses []string
+	var args []any
+	if siteID != "" {
+		clauses = append(clauses, "l.site_id = ?")
+		args = append(args, siteID)
+	}
+	if beforeID > 0 {
+		clauses = append(clauses, "l.id < ?")
+		args = append(args, beforeID)
+	}
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	query += " ORDER BY l.id DESC LIMIT ?"
+	args = append(args, limit)
+
+	rows, errQuery := s.db.QueryContext(ctx, query, args...)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query check-in logs: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]CheckinLogEntry, 0)
+	for rows.Next() {
+		var (
+			item        CheckinLogEntry
+			reward      sql.NullFloat64
+			observedRaw string
+		)
+		if errScan := rows.Scan(
+			&item.ID, &item.BatchID, &item.SiteID, &item.SiteOrigin, &item.SiteName,
+			&item.Trigger, &item.Protocol, &item.Status, &reward, &item.Unit,
+			&item.Message, &item.Error, &observedRaw,
+		); errScan != nil {
+			return nil, fmt.Errorf("scan check-in log: %w", errScan)
+		}
+		if reward.Valid {
+			val := reward.Float64
+			item.Reward = &val
+		}
+		observed, errTime := time.Parse(timeFormat, observedRaw)
+		if errTime != nil {
+			return nil, fmt.Errorf("parse check-in log timestamp: %w", errTime)
+		}
+		item.ObservedAt = observed
+		out = append(out, item)
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate check-in logs: %w", errRows)
+	}
+	return out, nil
+}
+
+func (s *store) siteProxyURLs(ctx context.Context) (map[string]string, error) {
+	rows, errQuery := s.db.QueryContext(ctx, `
+SELECT id, base_url, proxy_cipher
+FROM providers
+WHERE proxy_cipher IS NOT NULL AND length(proxy_cipher) > 0
+ORDER BY name COLLATE NOCASE, id`)
+	if errQuery != nil {
+		return nil, fmt.Errorf("query site proxies: %w", errQuery)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]string)
+	for rows.Next() {
+		var (
+			id          string
+			baseURL     string
+			proxyCipher []byte
+		)
+		if errScan := rows.Scan(&id, &baseURL, &proxyCipher); errScan != nil {
+			return nil, fmt.Errorf("scan site proxy: %w", errScan)
+		}
+		origin, errOrigin := normalizeSiteOrigin(baseURL)
+		if errOrigin != nil {
+			continue
+		}
+		if _, exists := out[origin]; exists {
+			continue
+		}
+		proxyURL, errDecrypt := s.cipher.decrypt(proxyCipher, providerAAD(id, "proxy"))
+		if errDecrypt != nil {
+			return nil, fmt.Errorf("decrypt proxy for provider %q: %w", id, errDecrypt)
+		}
+		if trimmed := strings.TrimSpace(proxyURL); trimmed != "" {
+			out[origin] = trimmed
+		}
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate site proxies: %w", errRows)
+	}
+	return out, nil
+}
+
+func resolveEffectiveCheckinTimezoneName(value Settings) string {
+	for _, candidate := range []string{value.CheckinTimezone, value.CleanupTimezone, value.UsageTimezone} {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func providerAAD(id, field string) string {
 	return "provider:" + id + ":" + field
 }
@@ -920,24 +1628,32 @@ func proxyHint(raw string) string {
 }
 
 func settingsView(value Settings) SettingsView {
+	scheduleTimes := append([]string(nil), value.CheckinScheduleTimes...)
+	if len(scheduleTimes) == 0 {
+		scheduleTimes = defaultCheckinScheduleTimes()
+	}
 	return SettingsView{
-		GlobalProxyConfigured:  value.GlobalProxy != "",
-		GlobalProxyHint:        proxyHint(value.GlobalProxy),
-		Concurrency:            value.Concurrency,
-		TimeoutSeconds:         value.TimeoutSeconds,
-		RetryCount:             value.RetryCount,
-		AutoRefresh:            value.AutoRefresh,
-		RefreshIntervalMinutes: value.RefreshIntervalMinutes,
-		UsageDays:              value.UsageDays,
-		UsageStartDate:         value.UsageStartDate,
-		UsageEndDate:           value.UsageEndDate,
-		UsageTimezone:          value.UsageTimezone,
-		CleanupAutoEnabled:     value.CleanupAutoEnabled,
-		CleanupHour:            value.CleanupHour,
-		CleanupDays:            value.CleanupDays,
-		CleanupTimezone:        value.CleanupTimezone,
-		CleanupProviderIDs:     append([]string(nil), value.CleanupProviderIDs...),
-		UpdatedAt:              value.UpdatedAt,
+		GlobalProxyConfigured:    value.GlobalProxy != "",
+		GlobalProxyHint:          proxyHint(value.GlobalProxy),
+		Concurrency:              value.Concurrency,
+		TimeoutSeconds:           value.TimeoutSeconds,
+		RetryCount:               value.RetryCount,
+		AutoRefresh:              value.AutoRefresh,
+		RefreshIntervalMinutes:   value.RefreshIntervalMinutes,
+		UsageDays:                value.UsageDays,
+		UsageStartDate:           value.UsageStartDate,
+		UsageEndDate:             value.UsageEndDate,
+		UsageTimezone:            value.UsageTimezone,
+		CleanupAutoEnabled:       value.CleanupAutoEnabled,
+		CleanupHour:              value.CleanupHour,
+		CleanupDays:              value.CleanupDays,
+		CleanupTimezone:          value.CleanupTimezone,
+		CleanupProviderIDs:       append([]string(nil), value.CleanupProviderIDs...),
+		CheckinAutoEnabled:       value.CheckinAutoEnabled,
+		CheckinScheduleTimes:     scheduleTimes,
+		CheckinTimezone:          value.CheckinTimezone,
+		CheckinEffectiveTimezone: resolveEffectiveCheckinTimezoneName(value),
+		UpdatedAt:                value.UpdatedAt,
 	}
 }
 

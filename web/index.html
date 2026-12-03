@@ -70,7 +70,23 @@
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
     .detail-view-tabs>.detail-view-tab:hover:not(:disabled),.detail-view-tabs>.detail-view-tab:active:not(:disabled){border-color:transparent!important;border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab[aria-selected=true],.detail-view-tabs>.detail-view-tab[aria-selected=true]:hover:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:active:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:focus-visible{border-color:transparent!important;border-bottom-color:var(--tab-active-border)!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab:focus-visible{outline:2px solid var(--info)!important;outline-offset:2px}
     .cleanup-provider-group{margin:14px 0}.cleanup-provider-heading{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-provider-group>.cleanup-provider-option{margin-bottom:10px}.cleanup-mode-group{min-width:0;margin:14px 0;padding:0;border:0}.cleanup-mode-group legend{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.cleanup-mode-option{display:flex;align-items:center;gap:7px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-mode-option:has(input:checked){border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 7%,var(--monitor-card))}
-    @media(max-width:720px){.cleanup-mode-options{grid-template-columns:1fr}}
+    .checkin-settings-grid{display:grid;grid-template-columns:minmax(220px,1.2fr) minmax(220px,1fr) auto;gap:12px;align-items:end;margin-top:12px}
+    .checkin-site-list{display:grid;gap:14px;margin-bottom:28px}
+    .checkin-site-card{background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:8px;padding:18px 20px}
+    .checkin-site-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--monitor-border)}
+    .checkin-site-title{font-size:16px;font-weight:700;margin:0}
+    .checkin-site-origin{margin-top:3px;color:var(--muted);font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+    .checkin-site-providers{margin-top:6px;color:var(--text-secondary);font-size:12px}
+    .checkin-site-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .status-pill.warn{color:var(--warning)!important;border-color:color-mix(in srgb,var(--warning) 42%,var(--line))}
+    .checkin-site-controls{display:grid;grid-template-columns:auto minmax(180px,260px) minmax(240px,1fr) auto;gap:12px;align-items:end;margin-top:14px}
+    .checkin-token-row{display:grid;grid-template-columns:minmax(150px,1fr) auto auto;gap:8px;align-items:center}
+    .checkin-site-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--monitor-border);font-size:12px;color:var(--text-secondary)}
+    .checkin-logs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+    .checkin-logs-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .checkin-logs-controls select{width:auto;min-width:180px;height:34px}
+    @media(max-width:1050px){.checkin-settings-grid,.checkin-site-controls{grid-template-columns:1fr 1fr}.checkin-site-controls>.checkin-site-token-field,.checkin-site-controls>.checkin-site-actions{grid-column:1/-1}}
+    @media(max-width:720px){.cleanup-mode-options,.checkin-settings-grid,.checkin-site-controls,.checkin-token-row{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -113,6 +129,7 @@
     <main>
       <div class="tabs" role="tablist" aria-label="Sub2API 页面" data-i18n-aria="tabs.label">
         <button id="monitorTab" class="tab-button" type="button" role="tab" aria-selected="true" aria-controls="monitorPage" data-tab="monitor" data-i18n="monitor.title">额度监控</button>
+        <button id="checkinTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="checkinPage" data-tab="checkin" data-i18n="checkin.title">每日签到</button>
         <button id="configTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="configPage" data-tab="config" data-i18n="config.title">供应商配置</button>
         <button id="cleanupTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="cleanupPage" data-tab="cleanup" data-i18n="monitor.dataConfig">数据配置</button>
       </div>
@@ -188,6 +205,61 @@
           </table>
           <div id="configEmpty" class="empty hidden" data-i18n="config.empty">未读取到同时包含 Base URL 和 API Key 的静态供应商</div>
         </div>
+      </section>
+
+      <section id="checkinPage" class="tab-page hidden" role="tabpanel" aria-labelledby="checkinTab">
+        <div class="toolbar monitor-toolbar">
+          <div class="monitor-heading">
+            <h2 data-i18n="checkin.title">每日签到</h2>
+            <div class="muted small" data-i18n="checkin.description">按站点源地址去重管理网页登录令牌，支持定时自动签到并在签到成功后自动刷新关联供应商余额。</div>
+          </div>
+          <div class="monitor-actions">
+            <div id="checkinBatchStatus" class="statusline" role="status" aria-live="polite"><span class="dot"></span><span data-i18n="checkin.batchIdle">签到空闲</span></div>
+            <button id="checkinRunAll" class="btn btn-primary" type="button" data-i18n="checkin.runAll">一键全部签到</button>
+          </div>
+        </div>
+
+        <section class="band">
+          <div class="section-head">
+            <h3 data-i18n="checkin.settingsTitle">定时巡检设置</h3>
+            <span id="checkinEffectiveTz" class="muted small"></span>
+          </div>
+          <div class="toggle-row"><input id="checkinAutoEnabled" type="checkbox"><label for="checkinAutoEnabled" data-i18n="checkin.autoEnabled">启用每日定时自动签到</label></div>
+          <div class="checkin-settings-grid">
+            <div>
+              <label for="checkinScheduleTimes" data-i18n="checkin.scheduleTimes">每日巡检时刻（24小时制 HH:MM，逗号或换行分隔）</label>
+              <input id="checkinScheduleTimes" type="text" autocomplete="off" spellcheck="false" placeholder="08:30, 12:05">
+            </div>
+            <div>
+              <label for="checkinTimezone" data-i18n="checkin.timezone">执行时区（留空沿用数据清理 / 用量统计 / 服务器时区）</label>
+              <input id="checkinTimezone" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="留空自动沿用，例如 Asia/Shanghai" data-i18n-placeholder="checkin.timezonePlaceholder">
+            </div>
+            <div class="settings-actions">
+              <button id="saveCheckinSettings" class="btn btn-primary" type="button" data-i18n="checkin.saveSettings">保存签到设置</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="toolbar"><h3 data-i18n="checkin.sitesTitle">签到站点列表</h3></div>
+        <div id="checkinSiteList" class="checkin-site-list"></div>
+        <div id="checkinSitesEmpty" class="empty hidden" data-i18n="checkin.sitesEmpty">尚未在“供应商配置”选择任何 Sub2API 供应商</div>
+
+        <section id="checkinLogsSection" class="band">
+          <div class="checkin-logs-head">
+            <h3 data-i18n="checkin.logsTitle">最近签到记录</h3>
+            <div class="checkin-logs-controls">
+              <select id="checkinLogSiteFilter"></select>
+              <button id="checkinLogsRefresh" class="btn btn-small" type="button" data-i18n="common.refresh">刷新</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="table.time">时间</th><th data-i18n="checkin.tableSite">站点</th><th data-i18n="checkin.tableTrigger">触发</th><th data-i18n="checkin.tableProtocol">协议</th><th data-i18n="table.status">状态</th><th data-i18n="checkin.tableReward">奖励</th><th data-i18n="checkin.tableMessage">详情</th></tr></thead>
+              <tbody id="checkinLogsBody"></tbody>
+            </table>
+            <div id="checkinLogsEmpty" class="empty hidden" data-i18n="checkin.logsEmpty">暂无签到记录</div>
+          </div>
+        </section>
       </section>
 
       <section id="cleanupPage" class="tab-page hidden" role="tabpanel" aria-labelledby="cleanupTab">
@@ -444,7 +516,62 @@
       "error.managementKeyGeneric": "Management Key 无效",
       "error.rememberedInvalid": "旧版或无效的已保存 Key 已清除，请重新输入",
       "error.rememberedKeyInvalid": "已记住的 Key 无效，请重新输入",
-      "error.autoLogin": "自动登录失败"
+      "error.autoLogin": "自动登录失败",
+      "checkin.title": "每日签到",
+      "checkin.description": "按站点源地址去重管理网页登录令牌，支持定时自动签到并在签到成功后自动刷新关联供应商余额。",
+      "checkin.runAll": "一键全部签到",
+      "checkin.settingsTitle": "定时巡检设置",
+      "checkin.autoEnabled": "启用每日定时自动签到",
+      "checkin.scheduleTimes": "每日巡检时刻（24小时制 HH:MM，逗号或换行分隔）",
+      "checkin.timezone": "执行时区（留空沿用数据清理 / 用量统计 / 服务器时区）",
+      "checkin.timezonePlaceholder": "留空自动沿用，例如 Asia/Shanghai",
+      "checkin.effectiveTimezone": "当前生效时区：{tz}",
+      "checkin.serverDefault": "服务器本地时间",
+      "checkin.saveSettings": "保存签到设置",
+      "checkin.settingsSaved": "签到定时设置已保存",
+      "checkin.batchIdle": "签到空闲",
+      "checkin.batchRunning": "签到中 {completed}/{total}，成功 {succeeded}，失败 {failed}",
+      "checkin.runStarted": "签到任务已启动",
+      "checkin.sitesTitle": "签到站点列表",
+      "checkin.sitesEmpty": "尚未在“供应商配置”选择任何 Sub2API 供应商",
+      "checkin.linkedProviders": "关联供应商：{names}",
+      "checkin.enabledLabel": "参与一键/定时签到",
+      "checkin.protocolMode": "协议模式",
+      "checkin.protocolAuto": "自动探测（推荐）",
+      "checkin.protocolXingchi": "模式 1（星驰类 /api/v1/user/checkin）",
+      "checkin.protocolQingxiang": "模式 2（轻享类 /api/v1/check-in）",
+      "checkin.protocolChat": "模式 3（Chat 公益站 /api/checkin）",
+      "checkin.detectedLabel": "已识别：{protocol}",
+      "checkin.detectedUnknown": "待首次探测",
+      "checkin.tokenLabel": "网页登录 Bearer 令牌",
+      "checkin.tokenPlaceholder": "输入网页登录令牌（仅加密保存）",
+      "checkin.tokenConfigured": "已配置令牌：{hint}",
+      "checkin.saveSite": "保存站点配置",
+      "checkin.clearToken": "清除令牌",
+      "checkin.runNow": "立即签到",
+      "checkin.siteSaved": "{name} 签到配置已保存",
+      "checkin.tokenCleared": "{name} 登录令牌已清除",
+      "checkin.statusSuccess": "签到成功",
+      "checkin.statusAlready": "今日已签",
+      "checkin.statusExpired": "令牌已过期",
+      "checkin.statusUnsupported": "站点不支持签到",
+      "checkin.statusFailed": "签到失败",
+      "checkin.statusNever": "尚未签到",
+      "checkin.logsTitle": "最近签到记录",
+      "checkin.allSites": "全部站点",
+      "checkin.logsEmpty": "暂无签到记录",
+      "checkin.lastRunAt": "最近执行：{time}",
+      "checkin.reward": "奖励：{amount}",
+      "checkin.tableSite": "站点",
+      "checkin.tableTrigger": "触发",
+      "checkin.tableProtocol": "协议",
+      "checkin.tableReward": "奖励",
+      "checkin.tableMessage": "详情",
+      "checkin.triggerManual": "手动",
+      "checkin.triggerAuto": "定时",
+      "checkin.errorScheduleTimes": "请至少输入一个有效时刻，使用 24 小时制 HH:MM",
+      "checkin.errorTokenRequired": "请先输入并保存该站点的网页登录令牌",
+      "checkin.errorAlreadyRunning": "已有签到任务正在运行，请稍候"
     },
     "zh-TW": {
       "title": "Sub2API Hub",
@@ -687,7 +814,62 @@
       "error.managementKeyGeneric": "Management Key 無效",
       "error.rememberedInvalid": "舊版或無效的已儲存 Key 已清除，請重新輸入",
       "error.rememberedKeyInvalid": "已記住的 Key 無效，請重新輸入",
-      "error.autoLogin": "自動登入失敗"
+      "error.autoLogin": "自動登入失敗",
+      "checkin.title": "每日簽到",
+      "checkin.description": "依站點來源位址去重管理網頁登入權杖，支援定時自動簽到並在簽到成功後自動重新整理關聯供應商餘額。",
+      "checkin.runAll": "一鍵全部簽到",
+      "checkin.settingsTitle": "定時巡檢設定",
+      "checkin.autoEnabled": "啟用每日定時自動簽到",
+      "checkin.scheduleTimes": "每日巡檢時刻（24小時制 HH:MM，逗號或換行分隔）",
+      "checkin.timezone": "執行時區（留空沿用資料清理 / 用量統計 / 伺服器時區）",
+      "checkin.timezonePlaceholder": "留空自動沿用，例如 Asia/Shanghai",
+      "checkin.effectiveTimezone": "目前生效時區：{tz}",
+      "checkin.serverDefault": "伺服器本地時間",
+      "checkin.saveSettings": "儲存簽到設定",
+      "checkin.settingsSaved": "簽到定時設定已儲存",
+      "checkin.batchIdle": "簽到閒置",
+      "checkin.batchRunning": "簽到中 {completed}/{total}，成功 {succeeded}，失敗 {failed}",
+      "checkin.runStarted": "簽到工作已啟動",
+      "checkin.sitesTitle": "簽到站點列表",
+      "checkin.sitesEmpty": "尚未在「供應商設定」選擇任何 Sub2API 供應商",
+      "checkin.linkedProviders": "關聯供應商：{names}",
+      "checkin.enabledLabel": "參與一鍵/定時簽到",
+      "checkin.protocolMode": "協定模式",
+      "checkin.protocolAuto": "自動探測（推薦）",
+      "checkin.protocolXingchi": "模式 1（星馳類 /api/v1/user/checkin）",
+      "checkin.protocolQingxiang": "模式 2（輕享類 /api/v1/check-in）",
+      "checkin.protocolChat": "模式 3（Chat 公益站 /api/checkin）",
+      "checkin.detectedLabel": "已識別：{protocol}",
+      "checkin.detectedUnknown": "待首次探測",
+      "checkin.tokenLabel": "網頁登入 Bearer 權杖",
+      "checkin.tokenPlaceholder": "輸入網頁登入權杖（僅加密儲存）",
+      "checkin.tokenConfigured": "已設定權杖：{hint}",
+      "checkin.saveSite": "儲存站點設定",
+      "checkin.clearToken": "清除權杖",
+      "checkin.runNow": "立即簽到",
+      "checkin.siteSaved": "{name} 簽到設定已儲存",
+      "checkin.tokenCleared": "{name} 登入權杖已清除",
+      "checkin.statusSuccess": "簽到成功",
+      "checkin.statusAlready": "今日已簽",
+      "checkin.statusExpired": "權杖已過期",
+      "checkin.statusUnsupported": "站點不支援簽到",
+      "checkin.statusFailed": "簽到失敗",
+      "checkin.statusNever": "尚未簽到",
+      "checkin.logsTitle": "最近簽到記錄",
+      "checkin.allSites": "全部站點",
+      "checkin.logsEmpty": "暫無簽到記錄",
+      "checkin.lastRunAt": "最近執行：{time}",
+      "checkin.reward": "獎勵：{amount}",
+      "checkin.tableSite": "站點",
+      "checkin.tableTrigger": "觸發",
+      "checkin.tableProtocol": "協定",
+      "checkin.tableReward": "獎勵",
+      "checkin.tableMessage": "詳情",
+      "checkin.triggerManual": "手動",
+      "checkin.triggerAuto": "定時",
+      "checkin.errorScheduleTimes": "請至少輸入一個有效時刻，使用 24 小時制 HH:MM",
+      "checkin.errorTokenRequired": "請先輸入並儲存該站點的網頁登入權杖",
+      "checkin.errorAlreadyRunning": "已有簽到工作正在執行，請稍候"
     },
     "en": {
       "title": "Sub2API Hub",
@@ -930,7 +1112,62 @@
       "error.managementKeyGeneric": "Invalid Management Key",
       "error.rememberedInvalid": "The old or invalid saved key was removed. Enter it again.",
       "error.rememberedKeyInvalid": "The remembered key is invalid. Enter it again.",
-      "error.autoLogin": "Automatic sign-in failed"
+      "error.autoLogin": "Automatic sign-in failed",
+      "checkin.title": "Daily Check-in",
+      "checkin.description": "Manage deduplicated web login tokens by site origin, run scheduled daily check-ins, and auto-refresh linked provider balances on success.",
+      "checkin.runAll": "Check in all",
+      "checkin.settingsTitle": "Scheduled Check-in Settings",
+      "checkin.autoEnabled": "Enable daily scheduled check-in",
+      "checkin.scheduleTimes": "Daily run times (24-hour HH:MM, comma or newline separated)",
+      "checkin.timezone": "Execution timezone (leave blank to inherit cleanup / usage / server timezone)",
+      "checkin.timezonePlaceholder": "Auto fallback, e.g. Asia/Shanghai",
+      "checkin.effectiveTimezone": "Active timezone: {tz}",
+      "checkin.serverDefault": "Server local time",
+      "checkin.saveSettings": "Save check-in settings",
+      "checkin.settingsSaved": "Check-in schedule settings saved",
+      "checkin.batchIdle": "Check-in idle",
+      "checkin.batchRunning": "Checking in {completed}/{total}; {succeeded} succeeded, {failed} failed",
+      "checkin.runStarted": "Check-in task started",
+      "checkin.sitesTitle": "Check-in Sites",
+      "checkin.sitesEmpty": "No Sub2API providers are selected in Provider Configuration yet",
+      "checkin.linkedProviders": "Linked providers: {names}",
+      "checkin.enabledLabel": "Include in batch & scheduled check-in",
+      "checkin.protocolMode": "Protocol mode",
+      "checkin.protocolAuto": "Auto detect (recommended)",
+      "checkin.protocolXingchi": "Mode 1 (Xingchi /api/v1/user/checkin)",
+      "checkin.protocolQingxiang": "Mode 2 (Qingxiang /api/v1/check-in)",
+      "checkin.protocolChat": "Mode 3 (Chat /api/checkin)",
+      "checkin.detectedLabel": "Detected: {protocol}",
+      "checkin.detectedUnknown": "Pending detection",
+      "checkin.tokenLabel": "Web login Bearer token",
+      "checkin.tokenPlaceholder": "Enter web login token (stored encrypted)",
+      "checkin.tokenConfigured": "Token configured: {hint}",
+      "checkin.saveSite": "Save site",
+      "checkin.clearToken": "Clear token",
+      "checkin.runNow": "Check in now",
+      "checkin.siteSaved": "Saved check-in configuration for {name}",
+      "checkin.tokenCleared": "Cleared check-in token for {name}",
+      "checkin.statusSuccess": "Checked in",
+      "checkin.statusAlready": "Already checked in",
+      "checkin.statusExpired": "Token expired",
+      "checkin.statusUnsupported": "Check-in unsupported",
+      "checkin.statusFailed": "Check-in failed",
+      "checkin.statusNever": "Never checked in",
+      "checkin.logsTitle": "Recent Check-in Logs",
+      "checkin.allSites": "All sites",
+      "checkin.logsEmpty": "No check-in records yet",
+      "checkin.lastRunAt": "Last run: {time}",
+      "checkin.reward": "Reward: {amount}",
+      "checkin.tableSite": "Site",
+      "checkin.tableTrigger": "Trigger",
+      "checkin.tableProtocol": "Protocol",
+      "checkin.tableReward": "Reward",
+      "checkin.tableMessage": "Message",
+      "checkin.triggerManual": "Manual",
+      "checkin.triggerAuto": "Scheduled",
+      "checkin.errorScheduleTimes": "Enter at least one valid time in 24-hour HH:MM format",
+      "checkin.errorTokenRequired": "Enter and save a web login token for this site first",
+      "checkin.errorAlreadyRunning": "A check-in task is already running"
     },
     "ru": {
       "title": "Sub2API Hub",
@@ -1173,7 +1410,62 @@
       "error.managementKeyGeneric": "Недействительный Management Key",
       "error.rememberedInvalid": "Старый или недействительный сохранённый ключ удалён. Введите его снова.",
       "error.rememberedKeyInvalid": "Сохранённый ключ недействителен. Введите его снова.",
-      "error.autoLogin": "Автоматический вход не выполнен"
+      "error.autoLogin": "Автоматический вход не выполнен",
+      "checkin.title": "Ежедневная отметка",
+      "checkin.description": "Управляйте веб-токенами по уникальным адресам сайтов, настраивайте отметку по расписанию и автоматически обновляйте баланс связанных поставщиков при успехе.",
+      "checkin.runAll": "Отметить все",
+      "checkin.settingsTitle": "Настройки расписания",
+      "checkin.autoEnabled": "Включить ежедневную отметку по расписанию",
+      "checkin.scheduleTimes": "Время запуска (24-часовой формат HH:MM через запятую или с новой строки)",
+      "checkin.timezone": "Часовой пояс (пусто — как в очистке / статистике / на сервере)",
+      "checkin.timezonePlaceholder": "По умолчанию, например Asia/Shanghai",
+      "checkin.effectiveTimezone": "Действующий часовой пояс: {tz}",
+      "checkin.serverDefault": "Локальное время сервера",
+      "checkin.saveSettings": "Сохранить настройки",
+      "checkin.settingsSaved": "Настройки отметки сохранены",
+      "checkin.batchIdle": "Отметка не активна",
+      "checkin.batchRunning": "Выполнение {completed}/{total}: успешно {succeeded}, ошибок {failed}",
+      "checkin.runStarted": "Задача отметки запущена",
+      "checkin.sitesTitle": "Сайты для отметки",
+      "checkin.sitesEmpty": "В настройках поставщиков ещё не выбраны поставщики Sub2API",
+      "checkin.linkedProviders": "Связан. поставщики: {names}",
+      "checkin.enabledLabel": "Участвует в пакетной и плановой отметке",
+      "checkin.protocolMode": "Режим протокола",
+      "checkin.protocolAuto": "Автоопределение (рекомендуется)",
+      "checkin.protocolXingchi": "Режим 1 (Xingchi /api/v1/user/checkin)",
+      "checkin.protocolQingxiang": "Режим 2 (Qingxiang /api/v1/check-in)",
+      "checkin.protocolChat": "Режим 3 (Chat /api/checkin)",
+      "checkin.detectedLabel": "Определён: {protocol}",
+      "checkin.detectedUnknown": "Ожидает определения",
+      "checkin.tokenLabel": "Веб-токен Bearer",
+      "checkin.tokenPlaceholder": "Введите веб-токен (хранится зашифрованно)",
+      "checkin.tokenConfigured": "Токен настроен: {hint}",
+      "checkin.saveSite": "Сохранить сайт",
+      "checkin.clearToken": "Очистить токен",
+      "checkin.runNow": "Отметиться сейчас",
+      "checkin.siteSaved": "Настройки отметки для {name} сохранены",
+      "checkin.tokenCleared": "Токен отметки для {name} очищен",
+      "checkin.statusSuccess": "Успешно",
+      "checkin.statusAlready": "Уже отмечено",
+      "checkin.statusExpired": "Токен истёк",
+      "checkin.statusUnsupported": "Не поддерживается",
+      "checkin.statusFailed": "Ошибка отметки",
+      "checkin.statusNever": "Ещё не выполнялось",
+      "checkin.logsTitle": "Журнал отметок",
+      "checkin.allSites": "Все сайты",
+      "checkin.logsEmpty": "Записей пока нет",
+      "checkin.lastRunAt": "Последний запуск: {time}",
+      "checkin.reward": "Награда: {amount}",
+      "checkin.tableSite": "Сайт",
+      "checkin.tableTrigger": "Запуск",
+      "checkin.tableProtocol": "Протокол",
+      "checkin.tableReward": "Награда",
+      "checkin.tableMessage": "Сообщение",
+      "checkin.triggerManual": "Вручную",
+      "checkin.triggerAuto": "По расписанию",
+      "checkin.errorScheduleTimes": "Укажите хотя бы одно время в 24-часовом формате ЧЧ:ММ",
+      "checkin.errorTokenRequired": "Сначала введите и сохраните веб-токен для этого сайта",
+      "checkin.errorAlreadyRunning": "Задача отметки уже выполняется"
     }
   }
   </script>
@@ -1218,6 +1510,9 @@
     let historyError = '';
     let historyRequestID = 0;
     let sourceFailures = 0;
+    let activeTab = 'monitor';
+    let checkinLogs = [];
+    let checkinLogSiteFilter = '';
     let language = 'zh-CN';
 
     const normalizeLanguage = value => {
@@ -1917,12 +2212,212 @@
       }
     });
 
+    // @checkin-helpers:start
+    const CHECKIN_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+    function parseScheduleTimesInput(raw) {
+      const text = String(raw || '').trim();
+      if (!text) {
+        const err = new Error('schedule times are required');
+        err.i18nKey = 'checkin.errorScheduleTimes';
+        throw err;
+      }
+      const tokens = text.split(/[\s,，;；\r\n、]+/).map(item => item.trim()).filter(Boolean);
+      if (!tokens.length) {
+        const err = new Error('at least one schedule time is required');
+        err.i18nKey = 'checkin.errorScheduleTimes';
+        throw err;
+      }
+      const seen = new Set();
+      for (const item of tokens) {
+        if (!CHECKIN_TIME_PATTERN.test(item)) {
+          const err = new Error(`invalid check-in time: ${item}`);
+          err.i18nKey = 'checkin.errorScheduleTimes';
+          throw err;
+        }
+        seen.add(item);
+      }
+      return [...seen].sort();
+    }
+
+    function resolveEffectiveCheckinTimezone(settings) {
+      if (!settings || typeof settings !== 'object') return '';
+      for (const candidate of [settings.checkin_timezone, settings.cleanup_timezone, settings.usage_timezone]) {
+        const trimmed = String(candidate || '').trim();
+        if (trimmed) return trimmed;
+      }
+      return '';
+    }
+
+    function buildCheckinSitePatch(site, draft = {}) {
+      if (!site || !site.id) return null;
+      if (draft.clearToken === true) {
+        return { site_id: site.id, token: '' };
+      }
+      const patch = { site_id: site.id };
+      let changed = false;
+      if (typeof draft.enabled === 'boolean' && draft.enabled !== Boolean(site.enabled)) {
+        patch.enabled = draft.enabled;
+        changed = true;
+      }
+      if (draft.protocolMode && draft.protocolMode !== (site.protocol_mode || 'auto')) {
+        patch.protocol_mode = draft.protocolMode;
+        changed = true;
+      }
+      const trimmedToken = typeof draft.tokenDraft === 'string' ? draft.tokenDraft.trim() : '';
+      if (trimmedToken) {
+        patch.token = trimmedToken;
+        changed = true;
+      }
+      return changed ? patch : null;
+    }
+
+    function submitCheckinSiteDraft(card, coordinator, clearToken) {
+      const input = card.querySelector('.checkin-token');
+      const draft = clearToken ? {clearToken:true} : {
+        enabled: card.querySelector('.checkin-enabled').checked,
+        protocolMode: card.querySelector('.checkin-protocol').value,
+        tokenDraft: input.value
+      };
+      input.value = '';
+      return coordinator.saveSite(card.dataset.siteId, draft);
+    }
+
+    function checkinStatusPresentation(status) {
+      switch (status) {
+        case 'success':
+          return { className: 'ok', labelKey: 'checkin.statusSuccess' };
+        case 'already_checked_in':
+          return { className: 'ok', labelKey: 'checkin.statusAlready' };
+        case 'token_expired':
+          return { className: 'error', labelKey: 'checkin.statusExpired' };
+        case 'unsupported':
+          return { className: 'warn', labelKey: 'checkin.statusUnsupported' };
+        case 'failed':
+          return { className: 'error', labelKey: 'checkin.statusFailed' };
+        default:
+          return { className: '', labelKey: 'checkin.statusNever' };
+      }
+    }
+
+    function createCheckinCoordinator(deps) {
+      let logsRequestSeq = 0;
+
+      function resetSession() {
+        logsRequestSeq++;
+        deps.setLogs?.([]);
+      }
+
+      async function saveSettings({ enabled, scheduleTimesText, timezone }) {
+        const scheduleTimes = parseScheduleTimesInput(scheduleTimesText);
+        const payload = {
+          checkin_auto_enabled: Boolean(enabled),
+          checkin_schedule_times: scheduleTimes,
+          checkin_timezone: String(timezone || '').trim()
+        };
+        const updated = await deps.authFetch(deps.apiPrefix + '/settings', {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        const curState = deps.getState();
+        if (curState) {
+          curState.settings = updated;
+        }
+        deps.onChanged?.();
+        return updated;
+      }
+
+      async function saveSite(siteID, draft = {}) {
+        const curState = deps.getState();
+        const sites = Array.isArray(curState?.checkin_sites) ? curState.checkin_sites : [];
+        const target = sites.find(s => s.id === siteID);
+        if (!target) {
+          throw new Error('check-in site not found');
+        }
+        const patch = buildCheckinSitePatch(target, draft);
+        if (!patch) {
+          return target;
+        }
+        const resp = await deps.authFetch(deps.apiPrefix + '/checkin/site', {
+          method: 'PUT',
+          body: JSON.stringify(patch)
+        });
+        if (resp?.site && curState && Array.isArray(curState.checkin_sites)) {
+          curState.checkin_sites = curState.checkin_sites.map(s => (s.id === siteID ? resp.site : s));
+        }
+        deps.onChanged?.();
+        return resp?.site || target;
+      }
+
+      async function clearSiteToken(siteID) {
+        return saveSite(siteID, { clearToken: true });
+      }
+
+      async function runCheckin(siteIDs = []) {
+        const curState = deps.getState();
+        if (curState?.active_checkin) {
+          const err = new Error('a check-in task is already running');
+          err.status = 409;
+          err.i18nKey = 'checkin.errorAlreadyRunning';
+          throw err;
+        }
+        const batch = await deps.authFetch(deps.apiPrefix + '/checkin/run', {
+          method: 'POST',
+          body: JSON.stringify({ site_ids: Array.isArray(siteIDs) ? siteIDs : [] })
+        });
+        if (curState) {
+          curState.active_checkin = batch;
+        }
+        deps.onChanged?.();
+        return batch;
+      }
+
+      async function loadLogs(siteID = '') {
+        const seq = ++logsRequestSeq;
+        const params = ['limit=100'];
+        if (siteID) {
+          params.unshift('site_id=' + encodeURIComponent(siteID));
+        }
+        const resp = await deps.authFetch(deps.apiPrefix + '/checkin/logs?' + params.join('&'));
+        if (seq !== logsRequestSeq) {
+          return null;
+        }
+        const items = Array.isArray(resp?.logs) ? resp.logs : [];
+        deps.setLogs?.(items);
+        deps.onChanged?.();
+        return items;
+      }
+
+      return {
+        resetSession,
+        saveSettings,
+        saveSite,
+        clearSiteToken,
+        runCheckin,
+        loadLogs
+      };
+    }
+    // @checkin-helpers:end
+
+    const checkinCoordinator = createCheckinCoordinator({
+      apiPrefix: API,
+      getState: () => state,
+      setLogs: next => { checkinLogs = next; },
+      authFetch,
+      onChanged: () => {
+        if (!state) return;
+        renderCheckinPage();
+      }
+    });
+
     async function login(key, remember, expiresAt) {
       if (!key) throw new Error(t('error.enterManagementKey'));
       nameCoordinator.resetSession();
+      checkinCoordinator.resetSession();
       managementKey = key;
       activeKeyExpiresAt = remember ? expiresAt : undefined;
       state = await authFetch(API + '/state');
+      checkinLogs = state.latest_checkin_logs || [];
       await loadCandidates();
       if (remember) saveRememberedKey(key,expiresAt);
       else clearRememberedKey();
@@ -1939,6 +2434,9 @@
 
     function showLogin(message = '') {
       nameCoordinator.resetSession();
+      checkinCoordinator.resetSession();
+      el('checkinSiteList').replaceChildren();
+      checkinLogSiteFilter = '';
       managementKey = '';
       state = null;
       candidates = [];
@@ -2043,6 +2541,8 @@
       renderSettings();
       renderProviderConfig();
       renderMonitor();
+      renderCheckinSettings();
+      renderCheckinPage();
       renderCleanupPage();
       renderBatch();
     }
@@ -2573,6 +3073,13 @@
       nameCoordinator.afterProvidersMutation();
       renderProviderConfig();
       renderMonitor();
+      try {
+        const nextState = await authFetch(API + '/state');
+        state.checkin_sites = nextState.checkin_sites || [];
+        state.active_checkin = nextState.active_checkin || null;
+        if (!checkinLogSiteFilter) checkinLogs = nextState.latest_checkin_logs || [];
+        renderCheckinPage();
+      } catch {}
     }
 
     async function handleProviderToggle(event) {
@@ -2646,11 +3153,18 @@
       const reqVersion = nameCoordinator.captureStateVersion();
       const nextState = await authFetch(API + '/state');
       if (!nameCoordinator.applyPolledState(nextState, reqVersion)) return;
+      if (!checkinLogSiteFilter && Array.isArray(state.latest_checkin_logs)) {
+        checkinLogs = state.latest_checkin_logs;
+      }
       el('version').textContent = 'v' + state.version;
       el('dataDir').textContent = t('footer.dataDir',{path:state.data_dir});
       renderMonitor();
       renderBatch();
-      if (renderConfig) renderSettings();
+      if (renderConfig) {
+        renderSettings();
+        renderCheckinSettings();
+      }
+      renderCheckinPage();
       if (renderConfig || batchWasActive !== Boolean(state.active_batch)) renderProviderConfig();
     }
 
@@ -2658,9 +3172,236 @@
       const reqVersion = nameCoordinator.bumpStateVersion();
       const nextState = await authFetch(API + '/state');
       if (!nameCoordinator.applyStateSnapshot(nextState, reqVersion)) return;
+      if (!checkinLogSiteFilter && Array.isArray(state.latest_checkin_logs)) {
+        checkinLogs = state.latest_checkin_logs;
+      }
       await loadCandidates();
       renderAll();
       toast(t('message.reloadedCPA'));
+    }
+
+    function checkinProtocolLabel(protocol) {
+      switch (protocol) {
+        case 'xingchi': return t('checkin.protocolXingchi');
+        case 'qingxiang': return t('checkin.protocolQingxiang');
+        case 'chat': return t('checkin.protocolChat');
+        case 'auto': return t('checkin.protocolAuto');
+        default: return protocol || '-';
+      }
+    }
+
+    function renderCheckinSettings() {
+      const settings = state?.settings || {};
+      el('checkinAutoEnabled').checked = Boolean(settings.checkin_auto_enabled);
+      const times = Array.isArray(settings.checkin_schedule_times) && settings.checkin_schedule_times.length ? settings.checkin_schedule_times : ['08:30', '12:05'];
+      el('checkinScheduleTimes').value = times.join(', ');
+      el('checkinTimezone').value = settings.checkin_timezone || '';
+      const effectiveTZ = resolveEffectiveCheckinTimezone(settings) || t('checkin.serverDefault');
+      el('checkinEffectiveTz').textContent = t('checkin.effectiveTimezone', { tz: effectiveTZ });
+    }
+
+    function renderCheckinBatch() {
+      const container = el('checkinBatchStatus');
+      const dot = container.querySelector('.dot');
+      const text = container.querySelector('span:last-child');
+      dot.className = 'dot';
+      const active = state?.active_checkin;
+      if (active) {
+        dot.classList.add('running');
+        text.textContent = t('checkin.batchRunning', {
+          completed: active.completed || 0,
+          total: active.total || 0,
+          succeeded: active.succeeded || 0,
+          failed: active.failed || 0
+        });
+        return;
+      }
+      text.textContent = t('checkin.batchIdle');
+    }
+
+    function renderCheckinPage() {
+      if (!state) return;
+      const effectiveTZ = resolveEffectiveCheckinTimezone(state.settings) || t('checkin.serverDefault');
+      el('checkinEffectiveTz').textContent = t('checkin.effectiveTimezone', { tz: effectiveTZ });
+      renderCheckinBatch();
+
+      const sites = Array.isArray(state.checkin_sites) ? state.checkin_sites : [];
+      const busy = Boolean(state.active_checkin);
+      el('checkinRunAll').disabled = busy || !sites.some(s => s.enabled && s.token_configured);
+
+      const listEl = el('checkinSiteList');
+      const tokenDrafts = new Map();
+      const protocolDrafts = new Map();
+      const enabledDrafts = new Map();
+      let focusedSiteID = '';
+      let selStart = null;
+      let selEnd = null;
+      listEl.querySelectorAll('.checkin-site-card').forEach(card => {
+        const sid = card.dataset.siteId || '';
+        if (!sid) return;
+        const tokInput = card.querySelector('.checkin-token');
+        if (tokInput) {
+          if (tokInput.value) tokenDrafts.set(sid, tokInput.value);
+          if (document.activeElement === tokInput) {
+            focusedSiteID = sid;
+            selStart = tokInput.selectionStart;
+            selEnd = tokInput.selectionEnd;
+          }
+        }
+        const protoSelect = card.querySelector('.checkin-protocol');
+        if (protoSelect) protocolDrafts.set(sid, protoSelect.value);
+        const enabledInput = card.querySelector('.checkin-enabled');
+        if (enabledInput) enabledDrafts.set(sid, enabledInput.checked);
+      });
+
+      el('checkinSitesEmpty').classList.toggle('hidden', sites.length > 0);
+      listEl.innerHTML = sites.map(site => {
+        const pres = checkinStatusPresentation(site.last_status);
+        const protoVal = protocolDrafts.has(site.id) ? protocolDrafts.get(site.id) : (site.protocol_mode || 'auto');
+        const enabledVal = enabledDrafts.has(site.id) ? enabledDrafts.get(site.id) : Boolean(site.enabled);
+        const detectedText = site.detected_protocol
+          ? t('checkin.detectedLabel', { protocol: checkinProtocolLabel(site.detected_protocol) })
+          : t('checkin.detectedUnknown');
+        const providerNames = (site.provider_names || []).join(', ') || '-';
+        const tokenPlaceholder = site.token_configured
+          ? t('checkin.tokenConfigured', { hint: site.token_hint || '****' })
+          : t('checkin.tokenPlaceholder');
+        const rewardText = isPresent(site.last_reward)
+          ? t('checkin.reward', { amount: formatAmount(site.last_reward, site.last_unit || 'USD') })
+          : '';
+        const lastAtText = site.last_checkin_at
+          ? t('checkin.lastRunAt', { time: formatTime(site.last_checkin_at) })
+          : '';
+        const detailText = site.last_message || '';
+        return `<article class="checkin-site-card" data-site-id="${escapeHTML(site.id)}">
+          <div class="checkin-site-head">
+            <div>
+              <h4 class="checkin-site-title">${escapeHTML(site.name || site.origin)}</h4>
+              <div class="checkin-site-origin">${escapeHTML(site.origin)}</div>
+              <div class="checkin-site-providers">${escapeHTML(t('checkin.linkedProviders', { names: providerNames }))}</div>
+            </div>
+            <div class="checkin-site-badges">
+              <span class="status-pill">${escapeHTML(detectedText)}</span>
+              <span class="status-pill ${pres.className}">${escapeHTML(t(pres.labelKey))}</span>
+            </div>
+          </div>
+          <div class="checkin-site-controls">
+            <div class="toggle-row"><input id="checkin-en-${escapeHTML(site.id)}" class="checkin-enabled" data-site-id="${escapeHTML(site.id)}" type="checkbox" ${enabledVal ? 'checked' : ''} ${busy ? 'disabled' : ''}><label for="checkin-en-${escapeHTML(site.id)}">${escapeHTML(t('checkin.enabledLabel'))}</label></div>
+            <div>
+              <label for="checkin-proto-${escapeHTML(site.id)}">${escapeHTML(t('checkin.protocolMode'))}</label>
+              <select id="checkin-proto-${escapeHTML(site.id)}" class="checkin-protocol" data-site-id="${escapeHTML(site.id)}" ${busy ? 'disabled' : ''}>
+                <option value="auto" ${protoVal === 'auto' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolAuto'))}</option>
+                <option value="xingchi" ${protoVal === 'xingchi' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolXingchi'))}</option>
+                <option value="qingxiang" ${protoVal === 'qingxiang' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolQingxiang'))}</option>
+                <option value="chat" ${protoVal === 'chat' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolChat'))}</option>
+              </select>
+            </div>
+            <div class="checkin-site-token-field">
+              <label for="checkin-tok-${escapeHTML(site.id)}">${escapeHTML(t('checkin.tokenLabel'))}</label>
+              <div class="checkin-token-row">
+                <input id="checkin-tok-${escapeHTML(site.id)}" class="checkin-token" data-site-id="${escapeHTML(site.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHTML(tokenPlaceholder)}" ${busy ? 'disabled' : ''}>
+                <button class="btn btn-small checkin-save-site" data-site-id="${escapeHTML(site.id)}" type="button" ${busy ? 'disabled' : ''}>${escapeHTML(t('checkin.saveSite'))}</button>
+                <button class="btn btn-small btn-danger checkin-clear-token" data-site-id="${escapeHTML(site.id)}" type="button" ${!site.token_configured || busy ? 'disabled' : ''}>${escapeHTML(t('checkin.clearToken'))}</button>
+              </div>
+            </div>
+            <div class="checkin-site-actions">
+              <button class="btn btn-primary checkin-run-site" data-site-id="${escapeHTML(site.id)}" type="button" ${!site.token_configured || busy ? 'disabled' : ''}>${escapeHTML(t('checkin.runNow'))}</button>
+            </div>
+          </div>
+          <div class="checkin-site-foot">
+            <span>${escapeHTML([lastAtText, rewardText].filter(Boolean).join(' · ') || '-')}</span>
+            <span>${escapeHTML(detailText)}</span>
+          </div>
+        </article>`;
+      }).join('');
+
+      listEl.querySelectorAll('.checkin-site-card').forEach(card => {
+        const sid = card.dataset.siteId || '';
+        const tokInput = card.querySelector('.checkin-token');
+        if (tokInput && tokenDrafts.has(sid)) {
+          tokInput.value = tokenDrafts.get(sid);
+        }
+        if (tokInput && focusedSiteID && focusedSiteID === sid && !tokInput.disabled) {
+          tokInput.focus();
+          if (selStart !== null && selEnd !== null) {
+            try { tokInput.setSelectionRange(selStart, selEnd); } catch {}
+          }
+        }
+      });
+
+      listEl.querySelectorAll('.checkin-save-site').forEach(button => button.addEventListener('click', () => runAction(button, async () => {
+        const sid = button.dataset.siteId;
+        const card = listEl.querySelector(`.checkin-site-card[data-site-id="${sid}"]`);
+        const site = sites.find(item => item.id === sid);
+        await submitCheckinSiteDraft(card, checkinCoordinator, false);
+        toast(t('checkin.siteSaved', { name: site?.name || site?.origin || sid }));
+      })));
+
+      listEl.querySelectorAll('.checkin-clear-token').forEach(button => button.addEventListener('click', () => runAction(button, async () => {
+        const sid = button.dataset.siteId;
+        const site = sites.find(item => item.id === sid);
+        await submitCheckinSiteDraft(button.closest('.checkin-site-card'), checkinCoordinator, true);
+        toast(t('checkin.tokenCleared', { name: site?.name || site?.origin || sid }));
+      })));
+
+      listEl.querySelectorAll('.checkin-run-site').forEach(button => button.addEventListener('click', () => runAction(button, async () => {
+        const sid = button.dataset.siteId;
+        const site = sites.find(item => item.id === sid);
+        if (!site?.token_configured) throw new Error(t('checkin.errorTokenRequired'));
+        await checkinCoordinator.runCheckin([sid]);
+        toast(t('checkin.runStarted'));
+        schedulePoll();
+      })));
+
+      renderCheckinLogs(sites);
+    }
+
+    function renderCheckinLogs(sites = state?.checkin_sites || []) {
+      const filterSelect = el('checkinLogSiteFilter');
+      if (filterSelect) {
+        const validFilter = sites.some(s => s.id === checkinLogSiteFilter) ? checkinLogSiteFilter : '';
+        checkinLogSiteFilter = validFilter;
+        filterSelect.innerHTML = `<option value="">${escapeHTML(t('checkin.allSites'))}</option>` +
+          sites.map(site => `<option value="${escapeHTML(site.id)}">${escapeHTML(site.name || site.origin)}</option>`).join('');
+        filterSelect.value = checkinLogSiteFilter;
+      }
+
+      const body = el('checkinLogsBody');
+      const empty = el('checkinLogsEmpty');
+      if (!body || !empty) return;
+      const rows = Array.isArray(checkinLogs) ? checkinLogs : [];
+      empty.classList.toggle('hidden', rows.length > 0);
+      body.innerHTML = rows.map(item => {
+        const pres = checkinStatusPresentation(item.status);
+        const trig = item.trigger === 'auto' ? t('checkin.triggerAuto') : t('checkin.triggerManual');
+        const proto = item.protocol ? checkinProtocolLabel(item.protocol) : '-';
+        const reward = isPresent(item.reward) ? formatAmount(item.reward, item.unit || 'USD') : '-';
+        const msg = item.message || item.error || '-';
+        return `<tr>
+          <td class="time">${escapeHTML(formatTime(item.observed_at))}</td>
+          <td>${escapeHTML(item.site_name || item.site_origin || item.site_id)}</td>
+          <td>${escapeHTML(trig)}</td>
+          <td>${escapeHTML(proto)}</td>
+          <td><span class="status-pill ${pres.className}">${escapeHTML(t(pres.labelKey))}</span></td>
+          <td>${escapeHTML(reward)}</td>
+          <td>${escapeHTML(msg)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function saveCheckinSettingsForm() {
+      const timezone = el('checkinTimezone').value.trim();
+      if (timezone) {
+        try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date()); }
+        catch { throw new Error(t('error.cleanupTimezone')); }
+      }
+      await checkinCoordinator.saveSettings({
+        enabled: el('checkinAutoEnabled').checked,
+        scheduleTimesText: el('checkinScheduleTimes').value,
+        timezone
+      });
+      renderCheckinSettings();
+      toast(t('checkin.settingsSaved'));
     }
 
     async function loadProviderHistory(provider) {
@@ -2713,12 +3454,18 @@
     function schedulePoll() {
       window.clearTimeout(pollTimer);
       if (!managementKey) return;
+      const wasCheckinActive = Boolean(state?.active_checkin);
       pollTimer = window.setTimeout(async () => {
         if (providerMutationRunning) {
           schedulePoll();
           return;
         }
-        try { await reloadState(false); }
+        try {
+          await reloadState(false);
+          if (wasCheckinActive && !state?.active_checkin && activeTab === 'checkin') {
+            await checkinCoordinator.loadLogs(checkinLogSiteFilter);
+          }
+        }
         catch (error) {
           if (error.status === 401 || error.status === 403) {
             clearRememberedKey();
@@ -2728,19 +3475,28 @@
           toast(error.message || t('error.stateUpdate'),true);
         }
         schedulePoll();
-      },state?.active_batch ? 1500 : 30000);
+      }, state?.active_checkin ? 1500 : (state?.active_batch ? 1500 : 30000));
     }
 
     function switchTab(tab) {
+      activeTab = tab;
       const monitor = tab === 'monitor';
+      const checkin = tab === 'checkin';
       const config = tab === 'config';
+      const cleanup = tab === 'cleanup';
       el('monitorTab').setAttribute('aria-selected',String(monitor));
+      el('checkinTab').setAttribute('aria-selected',String(checkin));
       el('configTab').setAttribute('aria-selected',String(config));
-      el('cleanupTab').setAttribute('aria-selected',String(tab === 'cleanup'));
+      el('cleanupTab').setAttribute('aria-selected',String(cleanup));
       el('monitorPage').classList.toggle('hidden',!monitor);
+      el('checkinPage').classList.toggle('hidden',!checkin);
       el('configPage').classList.toggle('hidden',!config);
-      el('cleanupPage').classList.toggle('hidden',tab !== 'cleanup');
-      if (tab === 'cleanup') renderCleanupPage();
+      el('cleanupPage').classList.toggle('hidden',!cleanup);
+      if (checkin && state) {
+        renderCheckinPage();
+        void checkinCoordinator.loadLogs(checkinLogSiteFilter).catch(() => {});
+      }
+      if (cleanup) renderCleanupPage();
     }
 
     function toast(message,error = false) {
@@ -2757,7 +3513,7 @@
         showLogin(t('error.managementKeyExpired'));
         return;
       }
-      toast(error.message || t('error.operation'),true);
+      toast(error.i18nKey ? t(error.i18nKey) : (error.message || t('error.operation')),true);
     }
 
     async function runAction(button,action) {
@@ -2769,6 +3525,7 @@
         button.disabled = false;
         if (button.id === 'refreshAll') button.disabled = !state?.providers?.length || Boolean(state?.active_batch);
         if (button.id === 'clearGlobalProxy') button.disabled = !state?.settings?.global_proxy_configured;
+        if (button.id === 'checkinRunAll') button.disabled = Boolean(state?.active_checkin) || !(state?.checkin_sites || []).some(s => s.enabled && s.token_configured);
       }
     }
 
@@ -2792,6 +3549,17 @@
     el('autoRefresh').addEventListener('change',toggleIntervalField);
     el('saveSettings').addEventListener('click',event => runAction(event.currentTarget,saveSettings));
     el('clearGlobalProxy').addEventListener('click',event => runAction(event.currentTarget,clearGlobalProxy));
+    el('saveCheckinSettings').addEventListener('click',event => runAction(event.currentTarget,saveCheckinSettingsForm));
+    el('checkinRunAll').addEventListener('click',event => runAction(event.currentTarget,async () => {
+      await checkinCoordinator.runCheckin([]);
+      toast(t('checkin.runStarted'));
+      schedulePoll();
+    }));
+    el('checkinLogSiteFilter').addEventListener('change',event => {
+      checkinLogSiteFilter = event.currentTarget.value;
+      void checkinCoordinator.loadLogs(checkinLogSiteFilter).catch(handleActionError);
+    });
+    el('checkinLogsRefresh').addEventListener('click',event => runAction(event.currentTarget,() => checkinCoordinator.loadLogs(checkinLogSiteFilter)));
     el('refreshAll').addEventListener('click',event => runAction(event.currentTarget,() => refreshProviders([])));
     el('reloadProviders').addEventListener('click',event => runAction(event.currentTarget,reloadEverything));
     el('providerFilter').addEventListener('input',event => {

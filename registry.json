@@ -4,7 +4,7 @@
     {
       "id": "sub2api-hub",
       "name": "Sub2API Hub",
-      "description": "Sub2API 供应商余额、额度、Token 计费倍率与使用量监控面板插件（基于 CLIProxyAPI Management API，支持真实供应商名称识别与多 Key 自动区分）。",
+      "description": "Sub2API 每日签到与余额监控。支持手动和定时签到、签到后刷新余额、额度与计费倍率展示、真实供应商名称识别及多 Key 区分。",
       "author": "970196899",
       "repository": "https://github.com/970196899/cpa-plugin-sub2api-hub",
       "homepage": "https://github.com/970196899/cpa-plugin-sub2api-hub",
@@ -13,6 +13,7 @@
         "Management",
         "Quota",
         "Balance",
+        "Checkin",
         "Sub2API"
       ]
     }
