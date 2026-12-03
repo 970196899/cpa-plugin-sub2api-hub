@@ -6,11 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPluginRegistration(t *testing.T) {
@@ -131,6 +134,9 @@ func TestManagementRegistrationUsesExactRoutes(t *testing.T) {
 		http.MethodPost + " " + apiPathPrefix + "/refresh":         "",
 		http.MethodGet + " " + apiPathPrefix + "/history":          "",
 		http.MethodPost + " " + apiPathPrefix + "/cleanup":         "",
+		http.MethodPut + " " + apiPathPrefix + "/checkin/site":     "",
+		http.MethodPost + " " + apiPathPrefix + "/checkin/run":     "",
+		http.MethodGet + " " + apiPathPrefix + "/checkin/logs":     "",
 	}
 	if len(registration.Routes) != len(want) {
 		t.Fatalf("route count = %d, want %d", len(registration.Routes), len(want))
@@ -229,6 +235,17 @@ func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
 		"/v8/management/config",
 		"// @provider-name-helpers:start",
 		"// @provider-name-helpers:end",
+		"// @checkin-helpers:start",
+		"// @checkin-helpers:end",
+		`id="checkinTab"`,
+		`id="checkinPage"`,
+		`id="checkinRunAll"`,
+		`id="checkinAutoEnabled"`,
+		`id="checkinScheduleTimes"`,
+		`id="checkinTimezone"`,
+		"/checkin/site",
+		"/checkin/run",
+		"/checkin/logs",
 		"AbortController",
 		"pendingNameOverrides",
 		"providerStateVersion",
@@ -432,11 +449,26 @@ func TestResourcePageSupportsManagerLanguages(t *testing.T) {
 }
 
 func TestManagementStateDoesNotExposeSecrets(t *testing.T) {
+	checkinToken := "eyJ-super-secret-checkin-jwt-9999"
+	var proxyServerURL string
+	echoUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/user/checkin" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"checked_in":false}`))
+		case r.URL.Path == "/api/v1/user/checkin" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"reward":2.5,"unit":"USD-` + checkinToken + `-proxy-password","status":"ok proxy-password","streak":"3 ` + checkinToken + `","message":"signed Bearer ` + checkinToken + ` via ` + proxyServerURL + ` and global-password"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer echoUpstream.Close()
+
 	app := newTestApplication(t, &testProber{})
-	providerProxy := "http://user:proxy-password@127.0.0.1:7890"
+	providerProxy := "http://user:proxy-password@" + strings.TrimPrefix(echoUpstream.URL, "http://")
+	proxyServerURL = providerProxy
 	if _, err := app.replaceProviders(context.Background(), []ProviderInput{{
 		SourceType: "openai-compatibility", SourceRef: "auth-1", Name: "provider",
-		BaseURL: "https://sub2api.example.com", APIKey: "sk-super-secret", ProxyURL: &providerProxy,
+		BaseURL: "http://sub2api.example.com", APIKey: "sk-super-secret", ProxyURL: &providerProxy,
 	}}); err != nil {
 		t.Fatalf("replaceProviders() error = %v", err)
 	}
@@ -445,18 +477,176 @@ func TestManagementStateDoesNotExposeSecrets(t *testing.T) {
 		t.Fatalf("updateSettings() error = %v", err)
 	}
 
-	request := managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state"}
-	response := handleManagement(app, request)
-	if response.StatusCode != http.StatusOK || !json.Valid(response.Body) {
-		t.Fatalf("state response = %d %s", response.StatusCode, response.Body)
+	stResp := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state"})
+	if stResp.StatusCode != http.StatusOK || !json.Valid(stResp.Body) {
+		t.Fatalf("state response = %d %s", stResp.StatusCode, stResp.Body)
 	}
-	for _, secret := range []string{"sk-super-secret", "proxy-password", "global-password"} {
-		if bytes.Contains(response.Body, []byte(secret)) {
-			t.Fatalf("state response exposes %q", secret)
+	var st StateResponse
+	if err := json.Unmarshal(stResp.Body, &st); err != nil || len(st.CheckinSites) != 1 {
+		t.Fatalf("state decode = %+v, %v", st.CheckinSites, err)
+	}
+	siteID := st.CheckinSites[0].ID
+
+	putBody, _ := json.Marshal(map[string]any{"site_id": siteID, "enabled": true, "token": checkinToken})
+	putResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: putBody})
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT checkin/site = %d %s", putResp.StatusCode, putResp.Body)
+	}
+
+	runBody, _ := json.Marshal(map[string]any{"site_ids": []string{siteID}})
+	runResp := handleManagement(app, managementRequest{Method: http.MethodPost, Path: "/v0/management" + apiPathPrefix + "/checkin/run", Body: runBody})
+	if runResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST checkin/run = %d %s", runResp.StatusCode, runResp.Body)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for app.activeCheckinStatus() != nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	stResp2 := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state"})
+	logsResp := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/checkin/logs", Query: url.Values{"site_id": []string{siteID}}})
+	if stResp2.StatusCode != http.StatusOK || logsResp.StatusCode != http.StatusOK {
+		t.Fatalf("state/logs status = %d / %d", stResp2.StatusCode, logsResp.StatusCode)
+	}
+
+	secrets := []string{"sk-super-secret", "proxy-password", "global-password", checkinToken}
+	for name, body := range map[string][]byte{
+		"GET /state (before)": stResp.Body,
+		"PUT /checkin/site":   putResp.Body,
+		"POST /checkin/run":   runResp.Body,
+		"GET /state (after)":  stResp2.Body,
+		"GET /checkin/logs":   logsResp.Body,
+	} {
+		for _, secret := range secrets {
+			if bytes.Contains(body, []byte(secret)) {
+				t.Fatalf("%s exposes secret %q: %s", name, secret, body)
+			}
 		}
 	}
-	if !bytes.Contains(response.Body, []byte(`"data_dir"`)) {
-		t.Fatalf("state response does not expose data directory: %s", response.Body)
+	if !bytes.Contains(stResp2.Body, []byte(`"data_dir"`)) {
+		t.Fatalf("state response does not expose data directory: %s", stResp2.Body)
+	}
+	assertFilesDoNotContain(t, app.dataDir, secrets)
+}
+
+func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
+	release := make(chan struct{})
+	exec := &testCheckinExecutor{release: release, started: make(chan CheckinSiteSecret, 4)}
+	clock := &testClock{now: time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)}
+	app := newTestApplicationWithDeps(t, &testProber{}, exec, clock.Now)
+
+	// 1. PUT /providers deduplicates sites by origin and reflects in GET /state
+	provBody, _ := json.Marshal(map[string]any{
+		"providers": []ProviderInput{
+			{SourceType: "codex-api-key", SourceRef: "ref-1", Name: "SiteA-1", BaseURL: "https://sitea.example.com/v1", APIKey: "sk-a1"},
+			{SourceType: "codex-api-key", SourceRef: "ref-2", Name: "SiteA-2", BaseURL: "https://SITEA.EXAMPLE.COM:443/v2", APIKey: "sk-a2"},
+			{SourceType: "codex-api-key", SourceRef: "ref-3", Name: "SiteB", BaseURL: "https://siteb.example.com/v1", APIKey: "sk-b1"},
+		},
+	})
+	provResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/providers", Body: provBody})
+	if provResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT providers = %d %s", provResp.StatusCode, provResp.Body)
+	}
+	stateResp := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state"})
+	if stateResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET state = %d", stateResp.StatusCode)
+	}
+	var st StateResponse
+	if err := json.Unmarshal(stateResp.Body, &st); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if len(st.CheckinSites) != 2 || st.Settings.CheckinAutoEnabled || len(st.Settings.CheckinScheduleTimes) != 2 {
+		t.Fatalf("initial state checkin = sites:%+v settings:%+v", st.CheckinSites, st.Settings)
+	}
+	siteAID := st.CheckinSites[0].ID
+
+	// 2. PUT /settings validation & update
+	for _, bad := range []string{
+		`{"checkin_schedule_times":["25:00"]}`,
+		`{"checkin_auto_enabled":true,"unknown_field":1}`,
+	} {
+		resp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/settings", Body: []byte(bad)})
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("PUT settings %s = %d, want 400", bad, resp.StatusCode)
+		}
+	}
+	goodSettings := `{"checkin_auto_enabled":true,"checkin_schedule_times":["12:05","08:30"],"checkin_timezone":"Asia/Shanghai"}`
+	setResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/settings", Body: []byte(goodSettings)})
+	if setResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT settings = %d %s", setResp.StatusCode, setResp.Body)
+	}
+
+	// 3. PUT /checkin/site validation & persistence
+	badSite := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: []byte(`{"site_id":"` + siteAID + `","protocol_mode":"invalid"}`)})
+	if badSite.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid protocol_mode status = %d, want 400", badSite.StatusCode)
+	}
+	siteUpdateBody := `{"site_id":"` + siteAID + `","enabled":true,"protocol_mode":"auto","token":"` +strings.Repeat("x",8192)+`4321"}`
+	siteResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: []byte(siteUpdateBody)})
+	if siteResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT checkin/site = %d %s", siteResp.StatusCode, siteResp.Body)
+	}
+	var sitePayload struct {
+		Site CheckinSiteView `json:"site"`
+	}
+	if err := json.Unmarshal(siteResp.Body, &sitePayload); err != nil {
+		t.Fatal(err)
+	}
+	if !sitePayload.Site.TokenConfigured || sitePayload.Site.TokenHint != "****4321" || !sitePayload.Site.Enabled {
+		t.Fatalf("sitePayload = %+v", sitePayload.Site)
+	}
+
+	// 4. POST /checkin/run returns 202 and rejects concurrent conflict with 409
+	runResp := handleManagement(app, managementRequest{Method: http.MethodPost, Path: "/v0/management" + apiPathPrefix + "/checkin/run", Body: []byte(`{"site_ids":["` + siteAID + `"]}`)})
+	if runResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST checkin/run = %d %s", runResp.StatusCode, runResp.Body)
+	}
+	select {
+	case <-exec.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("checkin did not start")
+	}
+	conflictResp := handleManagement(app, managementRequest{Method: http.MethodPost, Path: "/v0/management" + apiPathPrefix + "/checkin/run"})
+	if conflictResp.StatusCode != http.StatusConflict {
+		t.Fatalf("concurrent POST checkin/run = %d, want 409", conflictResp.StatusCode)
+	}
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for app.activeCheckinStatus() != nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	requestAll := managementRequest{Method: http.MethodPost, Path: apiPathPrefix + "/checkin/run", Body: []byte(`{}`)}
+	if duplicate := handleManagement(app, requestAll); duplicate.StatusCode != http.StatusConflict {
+		t.Fatalf("same-minute repeat returned %d", duplicate.StatusCode)
+	}
+	clock.Set(clock.Now().Add(time.Minute))
+	allRunResp := handleManagement(app, managementRequest{Method: http.MethodPost, Path: "/v0/management" + apiPathPrefix + "/checkin/run", Body: []byte(`{}`)})
+	if allRunResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("all-sites POST checkin/run = %d %s", allRunResp.StatusCode, allRunResp.Body)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for app.activeCheckinStatus() != nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 5. GET /checkin/logs query & validation
+	badLogs := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/checkin/logs", Query: url.Values{"limit": []string{"abc"}}})
+	if badLogs.StatusCode != http.StatusBadRequest {
+		t.Fatalf("GET checkin/logs invalid limit = %d, want 400", badLogs.StatusCode)
+	}
+	logsResp := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/checkin/logs", Query: url.Values{"site_id": []string{siteAID}, "limit": []string{"10"}}})
+	if logsResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET checkin/logs = %d %s", logsResp.StatusCode, logsResp.Body)
+	}
+	var logsPayload struct {
+		Logs []CheckinLogEntry `json:"logs"`
+	}
+	if err := json.Unmarshal(logsResp.Body, &logsPayload); err != nil {
+		t.Fatal(err)
+	}
+	if len(logsPayload.Logs) != 2 {
+		t.Fatalf("logs count = %d, want 2", len(logsPayload.Logs))
 	}
 }
 
@@ -518,8 +708,8 @@ func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
 	if resourceFullPath != "/v0/resource/plugins/sub2api-hub/open" {
 		t.Fatalf("resourceFullPath = %q", resourceFullPath)
 	}
-	if !strings.HasPrefix(pluginVersion, "0.3.3.1") {
-		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.1", pluginVersion)
+	if !strings.HasPrefix(pluginVersion, "0.3.3.2") {
+		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.2", pluginVersion)
 	}
 
 	rawRegistry, err := os.ReadFile("registry.json")
@@ -737,6 +927,7 @@ func TestDocsUpdatedForSub2APIHubAndCleanOfSecrets(t *testing.T) {
 				"Node.js 24+",
 				"/v8/management/config",
 				"/providers/names",
+				"/checkin/run",
 			} {
 				if !strings.Contains(text, required) {
 					t.Fatalf("%s missing required content %q", docPath, required)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -409,6 +410,378 @@ func TestStoreSyncProviderNamesPreservesSecretsAndHistory(t *testing.T) {
 	history, err := storage.history(ctx, providerID, 10, 0)
 	if err != nil || len(history) != 1 {
 		t.Fatalf("history() = %d records, err = %v", len(history), err)
+	}
+}
+
+func TestNormalizeSiteOrigin(t *testing.T) {
+	validCases := map[string]string{
+		"HTTPS://Sub2.Example.COM:443/v1/chat?a=1#frag": "https://sub2.example.com",
+		"http://a.test:80/api":                          "http://a.test",
+		"http://a.test:8080/v1":                         "http://a.test:8080",
+		"https://[2001:db8::1]:443/x":                   "https://[2001:db8::1]",
+		"http://[::1]:8080/x":                           "http://[::1]:8080",
+	}
+	for input, want := range validCases {
+		got, err := normalizeSiteOrigin(input)
+		if err != nil {
+			t.Fatalf("normalizeSiteOrigin(%q) error = %v", input, err)
+		}
+		if got != want {
+			t.Fatalf("normalizeSiteOrigin(%q) = %q, want %q", input, got, want)
+		}
+	}
+	for _, invalid := range []string{"", "   ", "ftp://a.test", "https://user:pass@a.test", "https:///path"} {
+		if _, err := normalizeSiteOrigin(invalid); err == nil {
+			t.Fatalf("normalizeSiteOrigin(%q) error = nil", invalid)
+		}
+	}
+}
+
+func TestStoreSchemaV6MigrationAndSiteSync(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), dataDirectory)
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatalf("create data dir: %v", err)
+	}
+	cipher, err := loadOrCreateSecretCipher(dataDir)
+	if err != nil {
+		t.Fatalf("loadOrCreateSecretCipher() error = %v", err)
+	}
+	dbPath := filepath.Join(dataDir, databaseFileName)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open v5 database: %v", err)
+	}
+	_, err = db.Exec(`
+CREATE TABLE settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    global_proxy_cipher BLOB,
+    concurrency INTEGER NOT NULL,
+    timeout_seconds INTEGER NOT NULL,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    auto_refresh INTEGER NOT NULL,
+    refresh_interval_minutes INTEGER NOT NULL,
+    usage_days INTEGER NOT NULL DEFAULT 30,
+    usage_start_date TEXT NOT NULL DEFAULT '',
+    usage_end_date TEXT NOT NULL DEFAULT '',
+    usage_timezone TEXT NOT NULL DEFAULT '',
+    cleanup_auto_enabled INTEGER NOT NULL DEFAULT 0,
+    cleanup_hour INTEGER NOT NULL DEFAULT 3,
+    cleanup_days INTEGER NOT NULL DEFAULT 30,
+    cleanup_timezone TEXT NOT NULL DEFAULT '',
+    cleanup_provider_ids TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE providers (
+    id TEXT PRIMARY KEY,
+    source_type TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    api_key_cipher BLOB NOT NULL,
+    api_key_fingerprint TEXT NOT NULL,
+    proxy_cipher BLOB,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(source_type, source_ref)
+);
+CREATE TABLE refresh_batches (
+    id TEXT PRIMARY KEY,
+    trigger_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    total INTEGER NOT NULL,
+    succeeded INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE balance_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id TEXT NOT NULL REFERENCES refresh_batches(id) ON DELETE CASCADE,
+    provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    observed_at TEXT NOT NULL,
+    success INTEGER NOT NULL,
+    mode TEXT NOT NULL DEFAULT '',
+    is_valid INTEGER,
+    plan_name TEXT NOT NULL DEFAULT '',
+    remaining REAL,
+    unlimited INTEGER NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '',
+    usage_json BLOB,
+    details_json BLOB,
+    usage_query_json BLOB,
+    billing_json BLOB,
+    billing_error TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO settings (id, concurrency, timeout_seconds, auto_refresh, refresh_interval_minutes, updated_at)
+VALUES (1, 4, 15, 0, 60, '2026-12-01T00:00:00Z');
+PRAGMA user_version = 5;
+`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("seed v5 schema: %v", err)
+	}
+	nowRaw := "2026-12-01T00:00:00Z"
+	for _, p := range []struct {
+		id, ref, name, baseURL, key string
+	}{
+		{"p-sub-1", "ref-1", "SubOne", "https://sub.example.com/v1", "sk-sub-1"},
+		{"p-sub-2", "ref-2", "SubTwo", "https://SUB.EXAMPLE.COM:443/v2", "sk-sub-2"},
+		{"p-other", "ref-3", "OtherSite", "https://other.example.com/v1", "sk-other"},
+	} {
+		enc, errEnc := cipher.encrypt(p.key, providerAAD(p.id, "api-key"))
+		if errEnc != nil {
+			_ = db.Close()
+			t.Fatalf("encrypt key: %v", errEnc)
+		}
+		if _, errIns := db.Exec(`INSERT INTO providers (id, source_type, source_ref, name, base_url, api_key_cipher, api_key_fingerprint, created_at, updated_at) VALUES (?, 'codex-api-key', ?, ?, ?, ?, ?, ?, ?)`,
+			p.id, p.ref, p.name, p.baseURL, enc, cipher.fingerprint(p.key), nowRaw, nowRaw); errIns != nil {
+			_ = db.Close()
+			t.Fatalf("insert provider %s: %v", p.id, errIns)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close v5 db: %v", err)
+	}
+
+	storage, err := openStore(dataDir)
+	if err != nil {
+		t.Fatalf("openStore() migration error = %v", err)
+	}
+	defer func() { _ = storage.close() }()
+
+	var version int
+	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+		t.Fatalf("schema version = %d, %v; want 6", version, err)
+	}
+	settings, err := storage.settings(ctx)
+	if err != nil {
+		t.Fatalf("settings() error = %v", err)
+	}
+	if settings.CheckinAutoEnabled || len(settings.CheckinScheduleTimes) != 2 || settings.CheckinScheduleTimes[0] != "08:30" || settings.CheckinScheduleTimes[1] != "12:05" || settings.CheckinTimezone != "" {
+		t.Fatalf("default checkin settings = %+v", settings)
+	}
+
+	sites, err := storage.checkinSiteViews(ctx)
+	if err != nil || len(sites) != 2 {
+		t.Fatalf("checkinSiteViews() = %+v, %v; want 2 deduplicated sites", sites, err)
+	}
+	var subSite, otherSite CheckinSiteView
+	for _, site := range sites {
+		switch site.Origin {
+		case "https://sub.example.com":
+			subSite = site
+		case "https://other.example.com":
+			otherSite = site
+		}
+	}
+	if subSite.ID == "" || len(subSite.ProviderIDs) != 2 || subSite.ProtocolMode != "auto" || subSite.Enabled {
+		t.Fatalf("subSite = %+v", subSite)
+	}
+	if otherSite.ID == "" || len(otherSite.ProviderIDs) != 1 {
+		t.Fatalf("otherSite = %+v", otherSite)
+	}
+
+	enabledTrue := true
+	protoAuto := "auto"
+	token1 := "tok-secret-6789"
+	updated, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{
+		SiteID:       subSite.ID,
+		Enabled:      &enabledTrue,
+		ProtocolMode: &protoAuto,
+		Token:        &token1,
+	})
+	if err != nil {
+		t.Fatalf("updateCheckinSite() error = %v", err)
+	}
+	if !updated.TokenConfigured || updated.TokenHint != "****6789" || !updated.Enabled || updated.ProtocolMode != "auto" {
+		t.Fatalf("updated site = %+v", updated)
+	}
+	var fp string
+	if err := storage.db.QueryRow(`SELECT token_fingerprint FROM checkin_sites WHERE id = ?`, subSite.ID).Scan(&fp); err != nil || fp == "" {
+		t.Fatalf("token_fingerprint = %q, %v", fp, err)
+	}
+
+	if err := storage.recordCheckinResult(ctx, "b-exp", "manual", CheckinResult{
+		SiteID:           subSite.ID,
+		Protocol:         "xingchi",
+		DetectedProtocol: "xingchi",
+		Status:           "token_expired",
+		Error:            "token expired",
+		ObservedAt:       time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("recordCheckinResult() error = %v", err)
+	}
+	token2 := "tok-new-9999"
+	updated, err = storage.updateCheckinSite(ctx, CheckinSiteUpdate{
+		SiteID: subSite.ID,
+		Token:  &token2,
+	})
+	if err != nil {
+		t.Fatalf("updateCheckinSite(new token) error = %v", err)
+	}
+	if updated.LastStatus != "" || updated.TokenHint != "****9999" || updated.DetectedProtocol != "xingchi" {
+		t.Fatalf("after token update = %+v", updated)
+	}
+
+	protoChat := "chat"
+	updated, err = storage.updateCheckinSite(ctx, CheckinSiteUpdate{
+		SiteID:       subSite.ID,
+		ProtocolMode: &protoChat,
+	})
+	if err != nil {
+		t.Fatalf("updateCheckinSite(proto change) error = %v", err)
+	}
+	if !updated.TokenConfigured || updated.TokenHint != "****9999" || updated.ProtocolMode != "chat" || updated.DetectedProtocol != "" {
+		t.Fatalf("after protocol change = %+v", updated)
+	}
+
+	emptyTok := ""
+	updated, err = storage.updateCheckinSite(ctx, CheckinSiteUpdate{
+		SiteID: subSite.ID,
+		Token:  &emptyTok,
+	})
+	if err != nil {
+		t.Fatalf("updateCheckinSite(clear token) error = %v", err)
+	}
+	if updated.TokenConfigured || updated.TokenHint != "" {
+		t.Fatalf("after token clear = %+v", updated)
+	}
+
+	tokenSub := "tok-sub-keep-1111"
+	if _, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: subSite.ID, Enabled: &enabledTrue, Token: &tokenSub}); err != nil {
+		t.Fatal(err)
+	}
+	tokenOther := "tok-other-secret-2222"
+	if _, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: otherSite.ID, Enabled: &enabledTrue, Token: &tokenOther}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.recordCheckinResult(ctx, "b-other", "manual", CheckinResult{
+		SiteID:     otherSite.ID,
+		Protocol:   "chat",
+		Status:     "success",
+		Message:    "ok",
+		ObservedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := storage.replaceProviders(ctx, []ProviderInput{{
+		ID: "p-sub-1", SourceType: "codex-api-key", SourceRef: "ref-1",
+		Name: "SubOne", BaseURL: "https://sub.example.com/v1", APIKey: "sk-sub-1",
+	}}); err != nil {
+		t.Fatalf("replaceProviders() error = %v", err)
+	}
+	sitesAfter, err := storage.checkinSiteViews(ctx)
+	if err != nil || len(sitesAfter) != 1 || sitesAfter[0].ID != subSite.ID || len(sitesAfter[0].ProviderIDs) != 1 || !sitesAfter[0].TokenConfigured || sitesAfter[0].TokenHint != "****1111" || sitesAfter[0].ProtocolMode != "chat" {
+		t.Fatalf("sitesAfter = %+v, %v", sitesAfter, err)
+	}
+	var otherLogCount int
+	if err := storage.db.QueryRow(`SELECT COUNT(*) FROM checkin_logs WHERE site_id = ?`, otherSite.ID).Scan(&otherLogCount); err != nil || otherLogCount != 0 {
+		t.Fatalf("cascade deleted logs count = %d, %v", otherLogCount, err)
+	}
+	if err := storage.close(); err != nil {
+		t.Fatalf("close() error = %v", err)
+	}
+	assertFilesDoNotContain(t, dataDir, []string{"tok-secret-6789", "tok-new-9999", "tok-sub-keep-1111", "tok-other-secret-2222"})
+}
+
+func TestStoreCheckinLogsBoundedAt500(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), dataDirectory)
+	storage, err := openStore(dataDir)
+	if err != nil {
+		t.Fatalf("openStore() error = %v", err)
+	}
+	defer func() { _ = storage.close() }()
+
+	if _, err := storage.replaceProviders(ctx, []ProviderInput{
+		{SourceType: "codex-api-key", SourceRef: "r1", Name: "Site1", BaseURL: "https://s1.example.com", APIKey: "sk-1"},
+		{SourceType: "codex-api-key", SourceRef: "r2", Name: "Site2", BaseURL: "https://s2.example.com", APIKey: "sk-2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := storage.checkinSiteViews(ctx)
+	if err != nil || len(sites) != 2 {
+		t.Fatalf("sites = %+v, %v", sites, err)
+	}
+	var site1ID, site2ID string
+	for _, s := range sites {
+		if s.Origin == "https://s1.example.com" {
+			site1ID = s.ID
+		} else {
+			site2ID = s.ID
+		}
+	}
+	enabledTrue := true
+	tok1 := "tok-site-1"
+	if _, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: site1ID, Enabled: &enabledTrue, Token: &tok1}); err != nil {
+		t.Fatal(err)
+	}
+
+	slot1 := "2026-12-03 08:30"
+	claimed, err := storage.claimCheckinSites(ctx, slot1, "auto", nil)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != site1ID {
+		t.Fatalf("first claim = %+v, %v", claimed, err)
+	}
+	claimedAgain, err := storage.claimCheckinSites(ctx, slot1, "auto", nil)
+	if err != nil || len(claimedAgain) != 0 {
+		t.Fatalf("second claim same slot = %+v, %v", claimedAgain, err)
+	}
+
+	tok2 := "tok-site-2"
+	if _, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: site2ID, Enabled: &enabledTrue, Token: &tok2}); err != nil {
+		t.Fatal(err)
+	}
+	claimedNewSite, err := storage.claimCheckinSites(ctx, slot1, "auto", nil)
+	if err != nil || len(claimedNewSite) != 1 || claimedNewSite[0].ID != site2ID {
+		t.Fatalf("claim newly enabled site = %+v, %v", claimedNewSite, err)
+	}
+
+	slot2 := "2026-12-03 12:05"
+	claimedNextSlot, err := storage.claimCheckinSites(ctx, slot2, "auto", nil)
+	if err != nil || len(claimedNextSlot) != 2 {
+		t.Fatalf("next slot claim = %+v, %v", claimedNextSlot, err)
+	}
+
+	baseTime := time.Date(2026, 12, 3, 12, 5, 0, 0, time.UTC)
+	for i := 1; i <= 520; i++ {
+		reward := float64(i)
+		errRec := storage.recordCheckinResult(ctx, fmt.Sprintf("b-%d", i), "auto", CheckinResult{
+			SiteID:           site1ID,
+			Protocol:         "xingchi",
+			DetectedProtocol: "xingchi",
+			Status:           "success",
+			Reward:           &reward,
+			Unit:             "USD",
+			Message:          fmt.Sprintf("msg-%d", i),
+			ObservedAt:       baseTime.Add(time.Duration(i) * time.Second),
+		})
+		if errRec != nil {
+			t.Fatalf("recordCheckinResult(%d) error = %v", i, errRec)
+		}
+	}
+
+	var total int
+	if err := storage.db.QueryRow(`SELECT COUNT(*) FROM checkin_logs`).Scan(&total); err != nil || total != 500 {
+		t.Fatalf("checkin_logs count = %d, %v; want 500", total, err)
+	}
+	logs, err := storage.checkinLogs(ctx, site1ID, 10, 0)
+	if err != nil || len(logs) != 10 || logs[0].Message != "msg-520" || logs[9].Message != "msg-511" {
+		t.Fatalf("latest logs = %+v, %v", logs, err)
+	}
+	viewsAfter, err := storage.checkinSiteViews(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range viewsAfter {
+		if v.ID == site1ID {
+			if v.LastStatus != "success" || v.LastReward == nil || *v.LastReward != 520 || v.LastUnit != "USD" || v.LastScheduledSlot != slot2 {
+				t.Fatalf("site1 view after logs = %+v", v)
+			}
+		}
 	}
 }
 

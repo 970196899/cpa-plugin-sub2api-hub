@@ -19,7 +19,26 @@ const (
 	defaultCleanupDays            = 30
 	maxCleanupDays                = 3650
 	maxProviders                  = 500
+
+	checkinProtocolAuto      = "auto"
+	checkinProtocolXingchi   = "xingchi"
+	checkinProtocolQingxiang = "qingxiang"
+	checkinProtocolChat      = "chat"
+
+	checkinStatusSuccess          = "success"
+	checkinStatusAlreadyCheckedIn = "already_checked_in"
+	checkinStatusTokenExpired     = "token_expired"
+	checkinStatusUnsupported      = "unsupported"
+	checkinStatusFailed           = "failed"
+
+	maxCheckinUnitLength    = 32
+	maxCheckinMessageLength = 512
+	maxCheckinLogs          = 500
 )
+
+func defaultCheckinScheduleTimes() []string {
+	return []string{"08:30", "12:05"}
+}
 
 type Settings struct {
 	GlobalProxy            string
@@ -37,27 +56,34 @@ type Settings struct {
 	CleanupDays            int
 	CleanupTimezone        string
 	CleanupProviderIDs     []string
+	CheckinAutoEnabled     bool
+	CheckinScheduleTimes   []string
+	CheckinTimezone        string
 	UpdatedAt              time.Time
 }
 
 type SettingsView struct {
-	GlobalProxyConfigured  bool      `json:"global_proxy_configured"`
-	GlobalProxyHint        string    `json:"global_proxy_hint,omitempty"`
-	Concurrency            int       `json:"concurrency"`
-	TimeoutSeconds         int       `json:"timeout_seconds"`
-	RetryCount             int       `json:"retry_count"`
-	AutoRefresh            bool      `json:"auto_refresh"`
-	RefreshIntervalMinutes int       `json:"refresh_interval_minutes"`
-	UsageDays              int       `json:"usage_days"`
-	UsageStartDate         string    `json:"usage_start_date"`
-	UsageEndDate           string    `json:"usage_end_date"`
-	UsageTimezone          string    `json:"usage_timezone"`
-	CleanupAutoEnabled     bool      `json:"cleanup_auto_enabled"`
-	CleanupHour            int       `json:"cleanup_hour"`
-	CleanupDays            int       `json:"cleanup_days"`
-	CleanupTimezone        string    `json:"cleanup_timezone"`
-	CleanupProviderIDs     []string  `json:"cleanup_provider_ids,omitempty"`
-	UpdatedAt              time.Time `json:"updated_at"`
+	GlobalProxyConfigured    bool      `json:"global_proxy_configured"`
+	GlobalProxyHint          string    `json:"global_proxy_hint,omitempty"`
+	Concurrency              int       `json:"concurrency"`
+	TimeoutSeconds           int       `json:"timeout_seconds"`
+	RetryCount               int       `json:"retry_count"`
+	AutoRefresh              bool      `json:"auto_refresh"`
+	RefreshIntervalMinutes   int       `json:"refresh_interval_minutes"`
+	UsageDays                int       `json:"usage_days"`
+	UsageStartDate           string    `json:"usage_start_date"`
+	UsageEndDate             string    `json:"usage_end_date"`
+	UsageTimezone            string    `json:"usage_timezone"`
+	CleanupAutoEnabled       bool      `json:"cleanup_auto_enabled"`
+	CleanupHour              int       `json:"cleanup_hour"`
+	CleanupDays              int       `json:"cleanup_days"`
+	CleanupTimezone          string    `json:"cleanup_timezone"`
+	CleanupProviderIDs       []string  `json:"cleanup_provider_ids,omitempty"`
+	CheckinAutoEnabled       bool      `json:"checkin_auto_enabled"`
+	CheckinScheduleTimes     []string  `json:"checkin_schedule_times"`
+	CheckinTimezone          string    `json:"checkin_timezone"`
+	CheckinEffectiveTimezone string    `json:"checkin_effective_timezone,omitempty"`
+	UpdatedAt                time.Time `json:"updated_at"`
 }
 
 type SettingsUpdate struct {
@@ -76,6 +102,9 @@ type SettingsUpdate struct {
 	CleanupDays            *int      `json:"cleanup_days,omitempty"`
 	CleanupTimezone        *string   `json:"cleanup_timezone,omitempty"`
 	CleanupProviderIDs     *[]string `json:"cleanup_provider_ids,omitempty"`
+	CheckinAutoEnabled     *bool     `json:"checkin_auto_enabled,omitempty"`
+	CheckinScheduleTimes   *[]string `json:"checkin_schedule_times,omitempty"`
+	CheckinTimezone        *string   `json:"checkin_timezone,omitempty"`
 }
 
 type UsageQuery struct {
@@ -186,13 +215,99 @@ type BalanceSnapshot struct {
 	Error        string          `json:"error,omitempty"`
 }
 
+type CheckinSiteSecret struct {
+	ID                string
+	Origin            string
+	Name              string
+	ProviderIDs       []string
+	ProviderNames     []string
+	Enabled           bool
+	ProtocolMode      string
+	DetectedProtocol  string
+	Token             string
+	LastScheduledSlot string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type CheckinSiteView struct {
+	ID                string     `json:"id"`
+	Origin            string     `json:"origin"`
+	Name              string     `json:"name"`
+	ProviderIDs       []string   `json:"provider_ids"`
+	ProviderNames     []string   `json:"provider_names"`
+	Enabled           bool       `json:"enabled"`
+	ProtocolMode      string     `json:"protocol_mode"`
+	DetectedProtocol  string     `json:"detected_protocol,omitempty"`
+	TokenConfigured   bool       `json:"token_configured"`
+	TokenHint         string     `json:"token_hint,omitempty"`
+	LastStatus        string     `json:"last_status,omitempty"`
+	LastMessage       string     `json:"last_message,omitempty"`
+	LastReward        *float64   `json:"last_reward,omitempty"`
+	LastUnit          string     `json:"last_unit,omitempty"`
+	LastCheckinAt     *time.Time `json:"last_checkin_at,omitempty"`
+	LastScheduledSlot string     `json:"last_scheduled_slot,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+type CheckinSiteUpdate struct {
+	SiteID       string  `json:"site_id"`
+	Enabled      *bool   `json:"enabled,omitempty"`
+	ProtocolMode *string `json:"protocol_mode,omitempty"`
+	Token        *string `json:"token,omitempty"`
+}
+
+type CheckinLogEntry struct {
+	ID         int64     `json:"id"`
+	BatchID    string    `json:"batch_id"`
+	SiteID     string    `json:"site_id"`
+	SiteOrigin string    `json:"site_origin,omitempty"`
+	SiteName   string    `json:"site_name,omitempty"`
+	Trigger    string    `json:"trigger"`
+	Protocol   string    `json:"protocol,omitempty"`
+	Status     string    `json:"status"`
+	Reward     *float64  `json:"reward,omitempty"`
+	Unit       string    `json:"unit,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+type CheckinBatchStatus struct {
+	ID         string     `json:"id"`
+	Trigger    string     `json:"trigger"`
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Total      int        `json:"total"`
+	Completed  int        `json:"completed"`
+	Succeeded  int        `json:"succeeded"`
+	Failed     int        `json:"failed"`
+}
+
+type CheckinResult struct {
+	SiteID           string
+	Protocol         string
+	DetectedProtocol string
+	Status           string
+	Reward           *float64
+	Unit             string
+	Message          string
+	Error            string
+	ObservedAt       time.Time
+}
+
 type StateResponse struct {
-	Version     string         `json:"version"`
-	DataDir     string         `json:"data_dir"`
-	Settings    SettingsView   `json:"settings"`
-	Providers   []ProviderView `json:"providers"`
-	ActiveBatch *BatchStatus   `json:"active_batch,omitempty"`
-	LatestBatch *BatchStatus   `json:"latest_batch,omitempty"`
+	Version           string              `json:"version"`
+	DataDir           string              `json:"data_dir"`
+	Settings          SettingsView        `json:"settings"`
+	Providers         []ProviderView      `json:"providers"`
+	ActiveBatch       *BatchStatus        `json:"active_batch,omitempty"`
+	LatestBatch       *BatchStatus        `json:"latest_batch,omitempty"`
+	CheckinSites      []CheckinSiteView   `json:"checkin_sites"`
+	ActiveCheckin     *CheckinBatchStatus `json:"active_checkin,omitempty"`
+	LatestCheckinLogs []CheckinLogEntry   `json:"latest_checkin_logs,omitempty"`
 }
 
 func newUUID() (string, error) {

@@ -24,6 +24,15 @@
 
 CPA 当前不允许插件向原有首页仪表盘注入卡片，因此余额展示在插件自己的 Management Center 页面中。
 
+## 每日签到
+
+1. 在「供应商配置」勾选供应商，然后打开「每日签到」。相同协议、主机和有效端口的供应商共用一个签到站点和一份令牌。
+2. 在站点卡片中填入该站点的网页登录 Bearer 令牌，选择「保存站点配置」。登录令牌以 AES-256-GCM 加密存入插件数据库。保存后页面仅显示掩码。令牌过期时，在同一位置替换即可。
+3. 点击「立即签到」可单独运行该站点。要加入「一键全部签到」或定时巡检，勾选「参与一键/定时签到」并保存。协议默认自动识别，也可以手动选用三种接口之一。
+4. 开启定时签到并保存后，插件默认每天在 `08:30` 和 `12:05` 检查上游状态。签到时区留空时依次沿用数据清理时区、用量统计时区、服务器本地时区。两个时刻分别检查，能覆盖中午重置的站点。
+
+同一站点每分钟最多发起一次签到，无论是手动还是定时触发。手动请求的站点如果在本分钟全部执行过，接口返回 `409`，下一分钟可以再试。定时巡检遇到 `401` 后会跳过该站点，直到登录令牌更新。签到成功后会刷新该站点关联供应商的余额。最近记录保留全站最新 500 条，可按站点筛选。
+
 ## 插件商店安装
 
 在 CLIProxyAPI 插件商店中添加以下商店源 URL，即可一键安装与升级 **Sub2API Hub**：
@@ -109,6 +118,9 @@ POST /v0/management/sub2api-hub/providers/names
 POST /v0/management/sub2api-hub/refresh
 GET  /v0/management/sub2api-hub/history
 POST /v0/management/sub2api-hub/cleanup
+PUT  /v0/management/sub2api-hub/checkin/site
+POST /v0/management/sub2api-hub/checkin/run
+GET  /v0/management/sub2api-hub/checkin/logs
 ```
 
 未认证的资源路由只返回要求输入 Management Key 的页面外壳：
@@ -125,7 +137,7 @@ GET /v0/resource/plugins/sub2api-hub/open
 make test
 make vet
 make build
-make package VERSION=0.3.3.1
+make package VERSION=0.3.3.2
 ```
 
 每个发布压缩包的根目录只包含一个动态库，并生成对应 SHA-256 文件。推送 `v*` 标签后，GitHub Actions 会为 Linux、macOS、Windows 和 FreeBSD 构建并创建 GitHub Release。

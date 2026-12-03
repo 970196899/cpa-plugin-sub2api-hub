@@ -1,0 +1,667 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type checkinExecutor interface {
+	Execute(ctx context.Context, site CheckinSiteSecret, proxyURL string, settings Settings) CheckinResult
+}
+
+type sub2APICheckinExecutor struct{}
+
+type checkinProtocolSpec struct {
+	name        string
+	statusPath  string
+	checkinPath string
+}
+
+var checkinProtocolSpecs = map[string]checkinProtocolSpec{
+	checkinProtocolXingchi: {
+		name:        checkinProtocolXingchi,
+		statusPath:  "/api/v1/user/checkin",
+		checkinPath: "/api/v1/user/checkin",
+	},
+	checkinProtocolQingxiang: {
+		name:        checkinProtocolQingxiang,
+		statusPath:  "/api/v1/check-in/status",
+		checkinPath: "/api/v1/check-in",
+	},
+	checkinProtocolChat: {
+		name:        checkinProtocolChat,
+		statusPath:  "/api/checkin/status",
+		checkinPath: "/api/checkin",
+	},
+}
+
+var checkinProtocolOrder = []string{
+	checkinProtocolXingchi,
+	checkinProtocolQingxiang,
+	checkinProtocolChat,
+}
+
+var urlCredentialsPattern = regexp.MustCompile(`(?i)\b(?:https?|socks5h?)://[^\s/@:]+:[^\s/@]+@`)
+
+func normalizeSiteOrigin(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("site URL is required")
+	}
+	if len(trimmed) > 2048 {
+		return "", errors.New("site URL is too long")
+	}
+	parsed, errParse := url.Parse(trimmed)
+	if errParse != nil {
+		return "", errors.New("site URL is invalid")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("site URL must use http or https")
+	}
+	if parsed.User != nil || parsed.Host == "" {
+		return "", errors.New("site URL requires a host and must not contain user information")
+	}
+	hostname := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if hostname == "" {
+		return "", errors.New("site URL requires a valid host")
+	}
+	port := parsed.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	var host string
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	} else if strings.Contains(hostname, ":") {
+		host = "[" + hostname + "]"
+	} else {
+		host = hostname
+	}
+	return scheme + "://" + host, nil
+}
+
+func isValidCheckinProtocolMode(mode string) bool {
+	switch mode {
+	case checkinProtocolAuto, checkinProtocolXingchi, checkinProtocolQingxiang, checkinProtocolChat:
+		return true
+	default:
+		return false
+	}
+}
+
+func isConcreteCheckinProtocol(protocol string) bool {
+	_, ok := checkinProtocolSpecs[protocol]
+	return ok
+}
+
+func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecret, proxyURL string, settings Settings) CheckinResult {
+	observedAt := time.Now().UTC()
+	detected := ""
+	if isConcreteCheckinProtocol(site.DetectedProtocol) && (site.ProtocolMode == checkinProtocolAuto || site.ProtocolMode == site.DetectedProtocol) {
+		detected = site.DetectedProtocol
+	}
+	res := CheckinResult{
+		SiteID:           site.ID,
+		DetectedProtocol: detected,
+		ObservedAt:       observedAt,
+	}
+	token := strings.TrimSpace(site.Token)
+	if token == "" {
+		res.Status = checkinStatusFailed
+		res.Error = "check-in token is not configured"
+		return res
+	}
+	origin, errOrigin := normalizeSiteOrigin(site.Origin)
+	if errOrigin != nil {
+		res.Status = checkinStatusFailed
+		res.Error = sanitizeCheckinText(errOrigin.Error(), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		return res
+	}
+	timeoutSeconds := settings.TimeoutSeconds
+	if timeoutSeconds <= 0 {
+		timeoutSeconds = defaultTimeoutSeconds
+	}
+	client, errClient := newProbeHTTPClient(proxyURL, time.Duration(timeoutSeconds)*time.Second)
+	if errClient != nil {
+		res.Status = checkinStatusFailed
+		res.Error = sanitizeCheckinText("invalid proxy configuration", token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		return res
+	}
+	defer client.CloseIdleConnections()
+
+	autoMode := site.ProtocolMode == "" || site.ProtocolMode == checkinProtocolAuto
+	candidates := buildCheckinCandidates(site.ProtocolMode, detected)
+
+	var (
+		matchedSpec checkinProtocolSpec
+		matchedObj  map[string]any
+		found       bool
+	)
+	for _, spec := range candidates {
+		statusCode, body, errReq := doCheckinRequest(ctx, client, http.MethodGet, origin+spec.statusPath, token)
+		if errReq != nil {
+			res.Status = checkinStatusFailed
+			res.Error = sanitizeCheckinText(safeCheckinError(ctx, errReq), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+			return res
+		}
+		if statusCode == http.StatusUnauthorized {
+			res.Protocol = spec.name
+			res.Status = checkinStatusTokenExpired
+			res.Error = "check-in token expired (HTTP 401)"
+			return res
+		}
+
+		obj, isObj := parseJSONObject(body)
+		if statusCode == http.StatusNotFound || (statusCode >= 200 && statusCode < 300 && !isObj) {
+			if autoMode {
+				// Remembered protocol returned 404 or SPA HTML fallback -> forget stale memory and keep probing.
+				if res.DetectedProtocol == spec.name {
+					res.DetectedProtocol = ""
+				}
+				continue
+			}
+			res.Protocol = spec.name
+			res.DetectedProtocol = ""
+			if statusCode == http.StatusNotFound {
+				res.Status = checkinStatusUnsupported
+				res.Error = "site does not support this check-in protocol (HTTP 404)"
+			} else {
+				res.Status = checkinStatusFailed
+				res.Error = "check-in endpoint returned non-JSON response"
+			}
+			return res
+		}
+
+		if statusCode == http.StatusConflict || isAlreadyClaimedPayload(obj) {
+			reward, unit, message := extractCheckinFields(obj, token, proxyURL, settings.GlobalProxy)
+			res.Protocol = spec.name
+			res.DetectedProtocol = spec.name
+			res.Status = checkinStatusAlreadyCheckedIn
+			res.Reward = reward
+			res.Unit = unit
+			if message == "" {
+				message = "already checked in today"
+			}
+			res.Message = message
+			return res
+		}
+
+		if statusCode < 200 || statusCode >= 300 {
+			res.Protocol = spec.name
+			res.Status = checkinStatusFailed
+			errDetail := extractCheckinError(obj, body, statusCode)
+			res.Error = sanitizeCheckinText(errDetail, token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+			return res
+		}
+
+		matchedSpec = spec
+		matchedObj = obj
+		found = true
+		break
+	}
+
+	if !found {
+		res.DetectedProtocol = ""
+		res.Status = checkinStatusUnsupported
+		res.Error = "site does not support check-in"
+		return res
+	}
+
+	res.Protocol = matchedSpec.name
+	res.DetectedProtocol = matchedSpec.name
+
+	if statusFlag, known := inspectCheckinStatus(matchedObj); known && statusFlag {
+		reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, settings.GlobalProxy)
+		res.Status = checkinStatusAlreadyCheckedIn
+		res.Reward = reward
+		res.Unit = unit
+		if message == "" {
+			message = "already checked in today"
+		}
+		res.Message = message
+		return res
+	}
+
+	postCode, postBody, errPost := doCheckinRequest(ctx, client, http.MethodPost, origin+matchedSpec.checkinPath, token)
+	if errPost != nil {
+		res.Status = checkinStatusFailed
+		res.Error = sanitizeCheckinText(safeCheckinError(ctx, errPost), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		return res
+	}
+	if postCode == http.StatusUnauthorized {
+		res.Status = checkinStatusTokenExpired
+		res.Error = "check-in token expired (HTTP 401)"
+		return res
+	}
+
+	postObj, isPostObj := parseJSONObject(postBody)
+	if postCode == http.StatusConflict || isAlreadyClaimedPayload(postObj) {
+		reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+		res.Status = checkinStatusAlreadyCheckedIn
+		res.Reward = reward
+		res.Unit = unit
+		if message == "" {
+			message = "already checked in today"
+		}
+		res.Message = message
+		return res
+	}
+	if postCode < 200 || postCode >= 300 {
+		res.Status = checkinStatusFailed
+		res.Error = sanitizeCheckinText(extractCheckinError(postObj, postBody, postCode), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		return res
+	}
+	if !isPostObj {
+		res.Status = checkinStatusFailed
+		res.Error = "check-in response is not a JSON object"
+		return res
+	}
+	if isCheckinBusinessFailure(postObj) {
+		res.Status = checkinStatusFailed
+		res.Error = sanitizeCheckinText(extractCheckinError(postObj, postBody, postCode), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		return res
+	}
+
+	reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+	res.Status = checkinStatusSuccess
+	res.Reward = reward
+	res.Unit = unit
+	if message == "" {
+		message = "check-in succeeded"
+	}
+	res.Message = message
+	return res
+}
+
+func buildCheckinCandidates(protocolMode, detected string) []checkinProtocolSpec {
+	if isConcreteCheckinProtocol(protocolMode) {
+		return []checkinProtocolSpec{checkinProtocolSpecs[protocolMode]}
+	}
+	out := make([]checkinProtocolSpec, 0, len(checkinProtocolOrder))
+	seen := make(map[string]struct{}, len(checkinProtocolOrder))
+	if isConcreteCheckinProtocol(detected) {
+		out = append(out, checkinProtocolSpecs[detected])
+		seen[detected] = struct{}{}
+	}
+	for _, key := range checkinProtocolOrder {
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		out = append(out, checkinProtocolSpecs[key])
+	}
+	return out
+}
+
+func doCheckinRequest(ctx context.Context, client *http.Client, method, rawURL, token string) (int, []byte, error) {
+	var bodyReader io.Reader
+	if method == http.MethodPost {
+		bodyReader = bytes.NewReader([]byte("{}"))
+	}
+	req, errReq := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
+	if errReq != nil {
+		return 0, nil, errors.New("check-in request failed")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("User-Agent", "cpa-plugin-sub2api-hub/"+pluginVersion)
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, errDo := client.Do(req)
+	if errDo != nil {
+		return 0, nil, errDo
+	}
+	body, errRead := io.ReadAll(io.LimitReader(resp.Body, maxUsageResponseBytes+1))
+	_ = resp.Body.Close()
+	if errRead != nil {
+		return resp.StatusCode, nil, errors.New("failed to read check-in response")
+	}
+	if len(body) > maxUsageResponseBytes {
+		return resp.StatusCode, nil, errors.New("check-in response exceeds 1 MiB")
+	}
+	return resp.StatusCode, body, nil
+}
+
+func safeCheckinError(ctx context.Context, err error) string {
+	if err != nil {
+		switch err.Error() {
+		case "failed to read check-in response", "check-in response exceeds 1 MiB":
+			return err.Error()
+		}
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return "check-in request timed out"
+	}
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		return "check-in request was canceled"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "check-in request timed out"
+	}
+	return "check-in request failed"
+}
+
+func parseJSONObject(body []byte) (map[string]any, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < 2 || trimmed[0] != '{' {
+		return nil, false
+	}
+	var obj map[string]any
+	if errJSON := json.Unmarshal(trimmed, &obj); errJSON != nil || obj == nil {
+		return nil, false
+	}
+	return obj, true
+}
+
+func unwrapCheckinObjects(obj map[string]any) []map[string]any {
+	if obj == nil {
+		return nil
+	}
+	out := []map[string]any{obj}
+	if data, ok := obj["data"].(map[string]any); ok && data != nil {
+		out = append(out, data)
+	}
+	return out
+}
+
+func inspectCheckinStatus(obj map[string]any) (bool, bool) {
+	for _, m := range unwrapCheckinObjects(obj) {
+		for _, key := range []string{"checked_in", "checkedIn", "is_checked_in", "isCheckedIn", "already_checked_in", "alreadyCheckedIn", "signed", "has_checked_in", "today_checked_in"} {
+			if raw, ok := m[key]; ok {
+				if b, okBool := asBoolValue(raw); okBool {
+					return b, true
+				}
+			}
+		}
+		if rawStatus, ok := m["status"]; ok {
+			if text, okStr := rawStatus.(string); okStr {
+				lower := strings.ToLower(strings.TrimSpace(text))
+				switch lower {
+				case "checked_in", "checked", "claimed", "done", "signed":
+					return true, true
+				case "unchecked", "pending", "available", "not_checked_in":
+					return false, true
+				}
+			}
+		}
+	}
+	return false, false
+}
+
+func isAlreadyClaimedPayload(obj map[string]any) bool {
+	for _, m := range unwrapCheckinObjects(obj) {
+		for _, key := range []string{"code", "reason", "error_code", "errorCode", "error", "message", "msg", "detail", "status"} {
+			if raw, ok := m[key]; ok {
+				if text, okStr := raw.(string); okStr && containsAlreadyClaimedText(text) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func containsAlreadyClaimedText(text string) bool {
+	upper := strings.ToUpper(text)
+	if strings.Contains(upper, "CHECKIN_ALREADY_CLAIMED") || strings.Contains(upper, "ALREADY_CHECKED_IN") || strings.Contains(upper, "ALREADY_CLAIMED") {
+		return true
+	}
+	lower := strings.ToLower(text)
+	for _, phrase := range []string{
+		"already checked in",
+		"already claimed",
+		"already signed",
+		"今日已签到",
+		"今日已签",
+		"今天已经签到",
+		"已经签到",
+		"已签到",
+		"请勿重复签到",
+		"重复签到",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCheckinBusinessFailure(obj map[string]any) bool {
+	if obj == nil {
+		return false
+	}
+	for _, key := range []string{"success", "ok"} {
+		if raw, ok := obj[key]; ok {
+			if b, okBool := asBoolValue(raw); okBool && !b {
+				return true
+			}
+		}
+	}
+	if rawCode, ok := obj["code"]; ok {
+		switch v := rawCode.(type) {
+		case float64:
+			if v != 0 && v != 200 {
+				return true
+			}
+		case string:
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" && trimmed != "0" && !strings.EqualFold(trimmed, "ok") && !strings.EqualFold(trimmed, "success") {
+				return true
+			}
+		}
+	}
+	if rawErr, ok := obj["error"]; ok {
+		if str, okStr := rawErr.(string); okStr && strings.TrimSpace(str) != "" {
+			return true
+		}
+		if m, okMap := rawErr.(map[string]any); okMap && len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func extractCheckinFields(obj map[string]any, token, proxyURL string, extraProxies ...string) (*float64, string, string) {
+	var (
+		reward  *float64
+		unit    string
+		message string
+		streak  string
+	)
+	for _, m := range unwrapCheckinObjects(obj) {
+		if reward == nil {
+			for _, key := range []string{"reward", "amount", "quota", "credit", "credits", "points", "balance_added", "reward_amount"} {
+				if val, ok := asFloatValue(m[key]); ok {
+					v := val
+					reward = &v
+					break
+				}
+			}
+		}
+		if unit == "" {
+			for _, key := range []string{"unit", "currency"} {
+				if str, ok := m[key].(string); ok && strings.TrimSpace(str) != "" {
+					unit = sanitizeCheckinText(str, token, proxyURL, maxCheckinUnitLength, extraProxies...)
+					break
+				}
+			}
+		}
+		if message == "" {
+			for _, key := range []string{"message", "msg", "detail"} {
+				if str, ok := m[key].(string); ok && strings.TrimSpace(str) != "" {
+					message = sanitizeCheckinText(str, token, proxyURL, maxCheckinMessageLength, extraProxies...)
+					break
+				}
+			}
+		}
+		if streak == "" {
+			for _, key := range []string{"streak", "consecutive_days", "days"} {
+				if raw, exists := m[key]; exists {
+					if str := scalarToString(raw); str != "" {
+						streak = sanitizeCheckinText(str, token, proxyURL, 64, extraProxies...)
+						break
+					}
+				}
+			}
+		}
+	}
+	if unit == "" && reward != nil {
+		unit = "USD"
+	}
+	if message == "" && streak != "" {
+		message = sanitizeCheckinText("streak: "+streak, token, proxyURL, maxCheckinMessageLength, extraProxies...)
+	}
+	return reward, unit, message
+}
+
+func extractCheckinError(obj map[string]any, body []byte, statusCode int) string {
+	for _, m := range unwrapCheckinObjects(obj) {
+		for _, key := range []string{"error", "message", "msg", "detail"} {
+			if raw, ok := m[key]; ok {
+				switch v := raw.(type) {
+				case string:
+					if trimmed := strings.TrimSpace(v); trimmed != "" {
+						return trimmed
+					}
+				case map[string]any:
+					if nested, okNested := v["message"].(string); okNested && strings.TrimSpace(nested) != "" {
+						return strings.TrimSpace(nested)
+					}
+				}
+			}
+		}
+	}
+	if statusCode >= 400 {
+		return fmt.Sprintf("upstream returned HTTP %d", statusCode)
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed != "" {
+		return trimmed
+	}
+	return "check-in failed"
+}
+
+func sanitizeCheckinText(raw, token, proxyURL string, maxLen int, extraProxies ...string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return ""
+	}
+	text = strings.ReplaceAll(text, "\r", " ")
+	text = strings.ReplaceAll(text, "\n", " ")
+
+	trimmedToken := strings.TrimSpace(token)
+	if trimmedToken != "" {
+		text = strings.ReplaceAll(text, trimmedToken, "***")
+		if escaped := url.QueryEscape(trimmedToken); escaped != "" && escaped != trimmedToken {
+			text = strings.ReplaceAll(text, escaped, "***")
+		}
+	}
+
+	allProxies := make([]string, 0, 1+len(extraProxies))
+	allProxies = append(allProxies, proxyURL)
+	allProxies = append(allProxies, extraProxies...)
+	for _, rawProxy := range allProxies {
+		trimmedProxy := strings.TrimSpace(rawProxy)
+		if trimmedProxy == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, trimmedProxy, "***")
+		if parsed, errParse := url.Parse(trimmedProxy); errParse == nil && parsed.User != nil {
+			user := parsed.User.Username()
+			pass, hasPass := parsed.User.Password()
+			if hasPass && pass != "" {
+				text = strings.ReplaceAll(text, pass, "***")
+				if escPass := url.QueryEscape(pass); escPass != "" && escPass != pass {
+					text = strings.ReplaceAll(text, escPass, "***")
+				}
+			}
+			if user != "" && hasPass {
+				text = strings.ReplaceAll(text, user+":"+pass, "***:***")
+			}
+		}
+	}
+
+	text = urlCredentialsPattern.ReplaceAllStringFunc(text, func(match string) string {
+		if idx := strings.Index(match, "://"); idx >= 0 {
+			return match[:idx+3] + "***:***@"
+		}
+		return "***@"
+	})
+
+	if maxLen > 0 {
+		text = truncateRunes(text, maxLen)
+	}
+	return strings.TrimSpace(text)
+}
+
+func truncateRunes(text string, limit int) string {
+	if limit <= 0 || utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	count := 0
+	for idx := range text {
+		if count == limit {
+			return text[:idx]
+		}
+		count++
+	}
+	return text
+}
+
+func asBoolValue(raw any) (bool, bool) {
+	switch v := raw.(type) {
+	case bool:
+		return v, true
+	case float64:
+		return v != 0, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "1", "yes":
+			return true, true
+		case "false", "0", "no":
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func asFloatValue(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		return v, true
+	case string:
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			if parsed, errParse := strconv.ParseFloat(trimmed, 64); errParse == nil {
+				return parsed, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func scalarToString(raw any) string {
+	switch v := raw.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(v)
+	default:
+		return ""
+	}
+}
