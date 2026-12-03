@@ -37,7 +37,7 @@ const (
 	methodManagementHandle   = "management.handle"
 )
 
-var pluginVersion = "0.3.3.2-dev"
+var pluginVersion = "0.3.3.3-dev"
 
 //go:embed web/index.html
 var webAssets embed.FS
