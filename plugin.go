@@ -175,6 +175,7 @@ func handlePluginMethod(app *application, method string, request []byte) ([]byte
 				{Method: http.MethodPut, Path: apiPathPrefix + "/settings", Description: "Update Sub2API balance settings."},
 				{Method: http.MethodPut, Path: apiPathPrefix + "/providers", Description: "Replace selected Sub2API providers."},
 				{Method: http.MethodPost, Path: apiPathPrefix + "/providers/names", Description: "Sync Sub2API Hub provider display names."},
+				{Method: http.MethodPost, Path: apiPathPrefix + "/provider-origins", Description: "Resolve normalized site origins and save validation errors for candidate base URLs."},
 				{Method: http.MethodPost, Path: apiPathPrefix + "/refresh", Description: "Start a Sub2API balance refresh."},
 				{Method: http.MethodGet, Path: apiPathPrefix + "/history", Description: "Read Sub2API balance history."},
 				{Method: http.MethodPost, Path: apiPathPrefix + "/cleanup", Description: "Delete selected Sub2API balance history."},
@@ -252,6 +253,39 @@ func handleManagement(app *application, req managementRequest) managementRespons
 			return jsonErrorResponse(http.StatusBadRequest, errSync.Error())
 		}
 		return jsonResponse(http.StatusOK, map[string]any{"providers": providers})
+
+	case req.Method == http.MethodPost && path == apiPathPrefix+"/provider-origins":
+		var body struct {
+			BaseURLs []json.RawMessage `json:"base_urls"`
+		}
+		if errDecode := decodeJSONBody(req.Body, &body); errDecode != nil {
+			return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
+		}
+		if body.BaseURLs == nil {
+			return jsonErrorResponse(http.StatusBadRequest, "base_urls must be an array of strings")
+		}
+		origins := make([]string, len(body.BaseURLs))
+		saveErrors := make([]string, len(body.BaseURLs))
+		for i, rawElem := range body.BaseURLs {
+			trimmedElem := bytes.TrimSpace(rawElem)
+			if len(trimmedElem) == 0 || trimmedElem[0] != '"' {
+				return jsonErrorResponse(http.StatusBadRequest, "base_urls must be an array of strings")
+			}
+			var rawURL string
+			if errStr := json.Unmarshal(trimmedElem, &rawURL); errStr != nil {
+				return jsonErrorResponse(http.StatusBadRequest, "base_urls must be an array of strings")
+			}
+			if origin, errOrigin := normalizeSiteOrigin(rawURL); errOrigin == nil {
+				origins[i] = origin
+			}
+			if _, errSave := normalizeProviderBaseURL(rawURL); errSave != nil {
+				saveErrors[i] = errSave.Error()
+			}
+		}
+		return jsonResponse(http.StatusOK, map[string]any{
+			"origins":     origins,
+			"save_errors": saveErrors,
+		})
 
 	case req.Method == http.MethodPost && path == apiPathPrefix+"/refresh":
 		var body struct {

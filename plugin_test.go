@@ -127,16 +127,17 @@ func TestManagementRegistrationUsesExactRoutes(t *testing.T) {
 	var registration managementRegistrationResponse
 	decodeEnvelopeResult(t, raw, &registration)
 	want := map[string]string{
-		http.MethodGet + " " + apiPathPrefix + "/state":            "",
-		http.MethodPut + " " + apiPathPrefix + "/settings":         "",
-		http.MethodPut + " " + apiPathPrefix + "/providers":        "",
-		http.MethodPost + " " + apiPathPrefix + "/providers/names": "",
-		http.MethodPost + " " + apiPathPrefix + "/refresh":         "",
-		http.MethodGet + " " + apiPathPrefix + "/history":          "",
-		http.MethodPost + " " + apiPathPrefix + "/cleanup":         "",
-		http.MethodPut + " " + apiPathPrefix + "/checkin/site":     "",
-		http.MethodPost + " " + apiPathPrefix + "/checkin/run":     "",
-		http.MethodGet + " " + apiPathPrefix + "/checkin/logs":     "",
+		http.MethodGet + " " + apiPathPrefix + "/state":             "",
+		http.MethodPut + " " + apiPathPrefix + "/settings":          "",
+		http.MethodPut + " " + apiPathPrefix + "/providers":         "",
+		http.MethodPost + " " + apiPathPrefix + "/providers/names":  "",
+		http.MethodPost + " " + apiPathPrefix + "/provider-origins": "",
+		http.MethodPost + " " + apiPathPrefix + "/refresh":          "",
+		http.MethodGet + " " + apiPathPrefix + "/history":           "",
+		http.MethodPost + " " + apiPathPrefix + "/cleanup":          "",
+		http.MethodPut + " " + apiPathPrefix + "/checkin/site":      "",
+		http.MethodPost + " " + apiPathPrefix + "/checkin/run":      "",
+		http.MethodGet + " " + apiPathPrefix + "/checkin/logs":      "",
 	}
 	if len(registration.Routes) != len(want) {
 		t.Fatalf("route count = %d, want %d", len(registration.Routes), len(want))
@@ -185,7 +186,7 @@ func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
 		"el('bootView').classList.add('hidden')",
 		"min-height:100dvh",
 		`id="clearGlobalProxy" class="btn btn-danger" type="button"`,
-		`class="btn btn-small btn-danger provider-proxy-clear"`,
+		`site-proxy-clear`,
 		`id="autoRefresh" type="checkbox"`,
 		`id="intervalField"`,
 		"el('intervalField').classList.toggle('hidden', !el('autoRefresh').checked)",
@@ -212,7 +213,7 @@ func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
 		`class="detail-query-meta"`,
 		"billingHTML(snapshot.billing,snapshot.billing_error)",
 		"formatMultiplier(billing.effective_rate_multiplier)",
-		"input.addEventListener('change', handleProviderToggle)",
+		"setSiteSelection",
 		"将删除该供应商的已保存探测历史",
 		"state.providers = response.providers || []",
 		"daily_usage",
@@ -326,12 +327,15 @@ func TestResourcePageUsesProviderMasterDetailMonitor(t *testing.T) {
 		"let selectedProviderID = '';",
 		"let providerFilter = '';",
 		"let monitorDetailMode = 'current';",
+		"function selectMonitorSite(siteKey)",
 		"function selectMonitorProvider(providerID)",
+		"function refreshSite(siteKey)",
+		"site-channel-tab",
 		"function renderSelectedProvider(provider)",
 		"async function loadProviderHistory(provider)",
 		"requestID !== historyRequestID || selectedProviderID !== provider.id",
 		"const railScrollTop = selectionChanged ? 0 : rail.scrollTop;",
-		"visibleProviders.length === providers.length",
+		"visibleSites.length === sites.length",
 		"el('providerFilter').addEventListener('input'",
 		"container.querySelector('.provider-detail-content').scrollTop = detailScrollTop;",
 		"el('providerSelect').addEventListener('change'",
@@ -365,7 +369,8 @@ func TestResourcePageRerendersProviderControlsWhenRefreshStateChanges(t *testing
 	body := string(response.Body)
 	for _, required := range []string{
 		"const batchWasActive = Boolean(state.active_batch);",
-		"if (renderConfig || batchWasActive !== Boolean(state.active_batch)) renderProviderConfig();",
+		"const checkinWasActive = Boolean(state.active_checkin);",
+		"if (renderConfig || batchWasActive !== Boolean(state.active_batch) || checkinWasActive !== Boolean(state.active_checkin)) renderProviderConfig();",
 	} {
 		if !strings.Contains(body, required) {
 			t.Fatalf("resource page does not contain refresh-state control update %q", required)
@@ -884,6 +889,381 @@ func TestManagementSyncProviderNames(t *testing.T) {
 	}
 	if len(concurrentPayload.Providers) != 1 || concurrentPayload.Providers[0].Name != "MockProvider-A #2" {
 		t.Fatalf("concurrent providers = %+v", concurrentPayload.Providers)
+	}
+}
+
+func TestManagementProviderOriginsReuseCheckinNormalization(t *testing.T) {
+	oversizedURL := "https://relay.test/" + strings.Repeat("a", 2049-len("https://relay.test/"))
+	if len(oversizedURL) != 2049 {
+		t.Fatalf("oversizedURL byte len = %d, want 2049", len(oversizedURL))
+	}
+	inputs := []string{
+		"HTTPS://Relay.Test:443/v1?q=1#x",
+		"https://relay.test/chat",
+		"http://relay.test:80/v1",
+		"https://relay.test:8443/v1",
+		"https://[2001:db8::1]:443/v1",
+		"https://中转.test/v1",
+		"https://relay.test/v1?only=1",
+		"https://relay.test/v1#frag",
+		"https://user:pass@relay.test/v1",
+		"/v1/chat",
+		"",
+		"http://[::1",
+		"ftp://relay.test/v1",
+		oversizedURL,
+	}
+	body, err := json.Marshal(map[string]any{"base_urls": inputs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := handleManagement(nil, managementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management" + apiPathPrefix + "/provider-origins",
+		Body:   body,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /provider-origins status = %d, want 200, body = %s", resp.StatusCode, resp.Body)
+	}
+	var payload struct {
+		Origins    []string `json:"origins"`
+		SaveErrors []string `json:"save_errors"`
+	}
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(payload.Origins) != len(inputs) || len(payload.SaveErrors) != len(inputs) {
+		t.Fatalf("lengths = (%d, %d), want %d", len(payload.Origins), len(payload.SaveErrors), len(inputs))
+	}
+	wantOrigins := []string{
+		"https://relay.test",
+		"https://relay.test",
+		"http://relay.test",
+		"https://relay.test:8443",
+		"https://[2001:db8::1]",
+		"https://中转.test",
+		"https://relay.test",
+		"https://relay.test",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+	}
+	for i, want := range wantOrigins {
+		if payload.Origins[i] != want {
+			t.Fatalf("origins[%d] (%q) = %q, want %q", i, inputs[i], payload.Origins[i], want)
+		}
+	}
+	if payload.SaveErrors[0] != "Base URL must not contain a query or fragment" {
+		t.Fatalf("save_errors[0] = %q, want query/fragment error", payload.SaveErrors[0])
+	}
+	for _, idx := range []int{1, 2, 3, 4, 5} {
+		if payload.SaveErrors[idx] != "" {
+			t.Fatalf("save_errors[%d] (%q) = %q, want empty", idx, inputs[idx], payload.SaveErrors[idx])
+		}
+	}
+	for _, idx := range []int{6, 7} {
+		if payload.SaveErrors[idx] != "Base URL must not contain a query or fragment" {
+			t.Fatalf("save_errors[%d] (%q) = %q, want query/fragment error", idx, inputs[idx], payload.SaveErrors[idx])
+		}
+	}
+	for _, idx := range []int{8, 9, 10, 11, 12, 13} {
+		if payload.SaveErrors[idx] == "" {
+			t.Fatalf("save_errors[%d] (%q) is empty, want non-empty error", idx, inputs[idx])
+		}
+	}
+	if payload.SaveErrors[13] != "Base URL is too long" {
+		t.Fatalf("save_errors[13] = %q, want Base URL is too long", payload.SaveErrors[13])
+	}
+	// Do not echo raw userinfo secret
+	if bytes.Contains(resp.Body, []byte("user:pass")) {
+		t.Fatalf("provider-origins response must not echo raw URL credentials: %s", resp.Body)
+	}
+
+	// Empty list returns empty arrays []
+	emptyResp := handleManagement(nil, managementRequest{
+		Method: http.MethodPost,
+		Path:   "/v0/management" + apiPathPrefix + "/provider-origins",
+		Body:   []byte(`{"base_urls":[]}`),
+	})
+	if emptyResp.StatusCode != http.StatusOK {
+		t.Fatalf("empty base_urls status = %d, want 200, body = %s", emptyResp.StatusCode, emptyResp.Body)
+	}
+	if string(emptyResp.Body) != `{"origins":[],"save_errors":[]}` {
+		t.Fatalf("empty response = %s, want empty JSON arrays", emptyResp.Body)
+	}
+
+	// Invalid shapes / extra fields return 400
+	for _, bad := range []string{
+		`{}`,
+		`{"base_urls":null}`,
+		`{"base_urls":"https://relay.test"}`,
+		`{"base_urls":[123]}`,
+		`{"base_urls":[null]}`,
+		`{"base_urls":[],"extra":1}`,
+	} {
+		badResp := handleManagement(nil, managementRequest{
+			Method: http.MethodPost,
+			Path:   "/v0/management" + apiPathPrefix + "/provider-origins",
+			Body:   []byte(bad),
+		})
+		if badResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad body %s status = %d, want 400", bad, badResp.StatusCode)
+		}
+	}
+}
+
+func TestManagementProviderViewsExposeSiteOrigin(t *testing.T) {
+	app := newTestApplication(t, &testProber{})
+	proxyA := "http://alice:proxy-secret-a@127.0.0.1:7890"
+	proxyB := "http://bob:proxy-secret-b@127.0.0.1:7891"
+	putBody, err := json.Marshal(map[string]any{
+		"providers": []ProviderInput{
+			{
+				SourceType: "claude-api-key",
+				SourceRef:  "ref-claude",
+				Name:       "星驰API-Claude",
+				BaseURL:    "HTTPS://Relay.Test:443/v1",
+				APIKey:     "sk-secret-claude-1111",
+				ProxyURL:   &proxyA,
+			},
+			{
+				SourceType: "codex-api-key",
+				SourceRef:  "ref-gpt",
+				Name:       "星驰API-gpt",
+				BaseURL:    "https://relay.test/chat",
+				APIKey:     "sk-secret-gpt-2222",
+				ProxyURL:   &proxyB,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putResp := handleManagement(app, managementRequest{
+		Method: http.MethodPut,
+		Path:   "/v0/management" + apiPathPrefix + "/providers",
+		Body:   putBody,
+	})
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /providers status = %d, body = %s", putResp.StatusCode, putResp.Body)
+	}
+	var putPayload struct {
+		Providers []ProviderView `json:"providers"`
+	}
+	if err := json.Unmarshal(putResp.Body, &putPayload); err != nil {
+		t.Fatalf("unmarshal PUT response: %v", err)
+	}
+	if len(putPayload.Providers) != 2 {
+		t.Fatalf("PUT providers len = %d, want 2", len(putPayload.Providers))
+	}
+	if putPayload.Providers[0].ID == "" || putPayload.Providers[1].ID == "" || putPayload.Providers[0].ID == putPayload.Providers[1].ID {
+		t.Fatalf("same-site channels must keep two distinct IDs: %+v", putPayload.Providers)
+	}
+	for _, p := range putPayload.Providers {
+		if p.SiteOrigin != "https://relay.test" {
+			t.Fatalf("PUT provider %s site_origin = %q, want https://relay.test", p.Name, p.SiteOrigin)
+		}
+	}
+
+	stateResp := handleManagement(app, managementRequest{
+		Method: http.MethodGet,
+		Path:   "/v0/management" + apiPathPrefix + "/state",
+	})
+	if stateResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /state status = %d, body = %s", stateResp.StatusCode, stateResp.Body)
+	}
+	var st StateResponse
+	if err := json.Unmarshal(stateResp.Body, &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if len(st.Providers) != 2 {
+		t.Fatalf("state providers len = %d, want 2", len(st.Providers))
+	}
+	for _, p := range st.Providers {
+		if p.SiteOrigin != "https://relay.test" {
+			t.Fatalf("GET /state provider %s site_origin = %q, want https://relay.test", p.Name, p.SiteOrigin)
+		}
+	}
+	for label, raw := range map[string][]byte{"PUT /providers": putResp.Body, "GET /state": stateResp.Body} {
+		for _, secret := range []string{"sk-secret-claude-1111", "sk-secret-gpt-2222", "proxy-secret-a", "proxy-secret-b"} {
+			if bytes.Contains(raw, []byte(secret)) {
+				t.Fatalf("%s leaked secret %q", label, secret)
+			}
+		}
+	}
+}
+
+func TestManagementReplaceSiteProviderProxiesPreservesChannelData(t *testing.T) {
+	ctx := context.Background()
+	app := newTestApplication(t, &testProber{})
+	proxyC := "http://userc:passc@127.0.0.1:7899"
+
+	putProviders := func(inputs []ProviderInput) (managementResponse, []ProviderView) {
+		body, err := json.Marshal(map[string]any{"providers": inputs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := handleManagement(app, managementRequest{
+			Method: http.MethodPut,
+			Path:   "/v0/management" + apiPathPrefix + "/providers",
+			Body:   body,
+		})
+		var payload struct {
+			Providers []ProviderView `json:"providers"`
+		}
+		if resp.StatusCode == http.StatusOK {
+			if err := json.Unmarshal(resp.Body, &payload); err != nil {
+				t.Fatalf("unmarshal PUT providers: %v", err)
+			}
+		}
+		return resp, payload.Providers
+	}
+
+	// 1. Seed A, B (same site) and C (different site with dedicated proxy)
+	resp, initial := putProviders([]ProviderInput{
+		{SourceType: "claude-api-key", SourceRef: "ref-a", Name: "星驰API-Claude", BaseURL: "https://xc.test/v1", APIKey: "sk-key-aaa"},
+		{SourceType: "codex-api-key", SourceRef: "ref-b", Name: "星驰API-gpt", BaseURL: "https://xc.test/chat", APIKey: "sk-key-bbb"},
+		{SourceType: "codex-api-key", SourceRef: "ref-c", Name: "OtherSite", BaseURL: "https://other.test/v1", APIKey: "sk-key-ccc", ProxyURL: &proxyC},
+	})
+	if resp.StatusCode != http.StatusOK || len(initial) != 3 {
+		t.Fatalf("initial PUT = %d len=%d body=%s", resp.StatusCode, len(initial), resp.Body)
+	}
+	byRef := map[string]ProviderView{}
+	for _, p := range initial {
+		byRef[p.SourceRef] = p
+	}
+	idA, idB, idC := byRef["ref-a"].ID, byRef["ref-b"].ID, byRef["ref-c"].ID
+
+	// Record one balance_history snapshot per provider
+	batch := BatchStatus{ID: "batch-seed", Trigger: "manual", Status: "completed", StartedAt: time.Now().UTC(), Total: 3}
+	if err := app.store.createBatch(ctx, batch); err != nil {
+		t.Fatalf("createBatch: %v", err)
+	}
+	for idx, pid := range []string{idA, idB, idC} {
+		rem := float64(10 + idx)
+		if err := app.store.saveSnapshot(ctx, BalanceSnapshot{
+			BatchID: batch.ID, ProviderID: pid, ObservedAt: time.Now().UTC(),
+			Success: true, Remaining: &rem, Unit: "USD",
+		}); err != nil {
+			t.Fatalf("saveSnapshot(%s): %v", pid, err)
+		}
+	}
+
+	// 2. Set site proxy for A and B only; omit ProxyURL for C
+	siteProxy := "http://siteuser:sitepass@127.0.0.1:8888"
+	resp, afterSet := putProviders([]ProviderInput{
+		{ID: idA, SourceType: "claude-api-key", SourceRef: "ref-a", Name: "星驰API-Claude", BaseURL: "https://xc.test/v1", ProxyURL: &siteProxy},
+		{ID: idB, SourceType: "codex-api-key", SourceRef: "ref-b", Name: "星驰API-gpt", BaseURL: "https://xc.test/chat", ProxyURL: &siteProxy},
+		{ID: idC, SourceType: "codex-api-key", SourceRef: "ref-c", Name: "OtherSite", BaseURL: "https://other.test/v1"},
+	})
+	if resp.StatusCode != http.StatusOK || len(afterSet) != 3 {
+		t.Fatalf("set site proxy PUT = %d body=%s", resp.StatusCode, resp.Body)
+	}
+	secrets, err := app.store.providerSecrets(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretByRef := map[string]ProviderSecret{}
+	for _, s := range secrets {
+		secretByRef[s.SourceRef] = s
+	}
+	if secretByRef["ref-a"].ID != idA || secretByRef["ref-b"].ID != idB || secretByRef["ref-c"].ID != idC {
+		t.Fatalf("provider IDs changed after proxy update")
+	}
+	if secretByRef["ref-a"].APIKey != "sk-key-aaa" || secretByRef["ref-b"].APIKey != "sk-key-bbb" || secretByRef["ref-c"].APIKey != "sk-key-ccc" {
+		t.Fatalf("API keys altered after proxy update")
+	}
+	if secretByRef["ref-a"].ProxyURL != siteProxy || secretByRef["ref-b"].ProxyURL != siteProxy || secretByRef["ref-c"].ProxyURL != proxyC {
+		t.Fatalf("unexpected proxies after site set: a=%q b=%q c=%q", secretByRef["ref-a"].ProxyURL, secretByRef["ref-b"].ProxyURL, secretByRef["ref-c"].ProxyURL)
+	}
+	for _, pid := range []string{idA, idB, idC} {
+		hist, errHist := app.history(ctx, pid, 10, 0)
+		if errHist != nil || len(hist) != 1 {
+			t.Fatalf("history(%s) = %+v, %v, want 1 snapshot preserved", pid, hist, errHist)
+		}
+	}
+
+	// 3. Invalid proxy rejects whole transaction without altering existing proxies
+	badProxy := "ftp://bad-proxy.test:1234"
+	badResp, _ := putProviders([]ProviderInput{
+		{ID: idA, SourceType: "claude-api-key", SourceRef: "ref-a", Name: "星驰API-Claude", BaseURL: "https://xc.test/v1", ProxyURL: &badProxy},
+		{ID: idB, SourceType: "codex-api-key", SourceRef: "ref-b", Name: "星驰API-gpt", BaseURL: "https://xc.test/chat", ProxyURL: &badProxy},
+		{ID: idC, SourceType: "codex-api-key", SourceRef: "ref-c", Name: "OtherSite", BaseURL: "https://other.test/v1"},
+	})
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid proxy status = %d, want 400", badResp.StatusCode)
+	}
+	secretsAfterBad, err := app.store.providerSecrets(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range secretsAfterBad {
+		if (s.SourceRef == "ref-a" || s.SourceRef == "ref-b") && s.ProxyURL != siteProxy {
+			t.Fatalf("failed transaction mutated proxy for %s: %q", s.SourceRef, s.ProxyURL)
+		}
+	}
+
+	// 4. Clear site proxy for A and B; C proxy & all snapshots remain intact
+	emptyProxy := ""
+	resp, _ = putProviders([]ProviderInput{
+		{ID: idA, SourceType: "claude-api-key", SourceRef: "ref-a", Name: "星驰API-Claude", BaseURL: "https://xc.test/v1", ProxyURL: &emptyProxy},
+		{ID: idB, SourceType: "codex-api-key", SourceRef: "ref-b", Name: "星驰API-gpt", BaseURL: "https://xc.test/chat", ProxyURL: &emptyProxy},
+		{ID: idC, SourceType: "codex-api-key", SourceRef: "ref-c", Name: "OtherSite", BaseURL: "https://other.test/v1"},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("clear site proxy PUT = %d body=%s", resp.StatusCode, resp.Body)
+	}
+	secretsAfterClear, err := app.store.providerSecrets(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range secretsAfterClear {
+		if (s.SourceRef == "ref-a" || s.SourceRef == "ref-b") && s.ProxyURL != "" {
+			t.Fatalf("expected cleared proxy for %s, got %q", s.SourceRef, s.ProxyURL)
+		}
+		if s.SourceRef == "ref-c" && s.ProxyURL != proxyC {
+			t.Fatalf("expected preserved proxy for C, got %q", s.ProxyURL)
+		}
+	}
+
+	// 5. Remove B then re-add B -> gets new ID, no old snapshot or proxy; A & C untouched
+	resp, _ = putProviders([]ProviderInput{
+		{ID: idA, SourceType: "claude-api-key", SourceRef: "ref-a", Name: "星驰API-Claude", BaseURL: "https://xc.test/v1"},
+		{ID: idC, SourceType: "codex-api-key", SourceRef: "ref-c", Name: "OtherSite", BaseURL: "https://other.test/v1"},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("remove B PUT = %d body=%s", resp.StatusCode, resp.Body)
+	}
+	resp, afterReadd := putProviders([]ProviderInput{
+		{ID: idA, SourceType: "claude-api-key", SourceRef: "ref-a", Name: "星驰API-Claude", BaseURL: "https://xc.test/v1"},
+		{SourceType: "codex-api-key", SourceRef: "ref-b", Name: "星驰API-gpt", BaseURL: "https://xc.test/chat", APIKey: "sk-key-bbb-new"},
+		{ID: idC, SourceType: "codex-api-key", SourceRef: "ref-c", Name: "OtherSite", BaseURL: "https://other.test/v1"},
+	})
+	if resp.StatusCode != http.StatusOK || len(afterReadd) != 3 {
+		t.Fatalf("re-add B PUT = %d body=%s", resp.StatusCode, resp.Body)
+	}
+	var newIDB string
+	for _, p := range afterReadd {
+		if p.SourceRef == "ref-b" {
+			newIDB = p.ID
+			if p.ProxyConfigured {
+				t.Fatalf("re-added B must not inherit old dedicated proxy")
+			}
+		}
+	}
+	if newIDB == "" || newIDB == idB {
+		t.Fatalf("re-added B ID = %q, want new ID distinct from %q", newIDB, idB)
+	}
+	if histB, errHist := app.history(ctx, newIDB, 10, 0); errHist != nil || len(histB) != 0 {
+		t.Fatalf("re-added B history = %+v, %v, want 0", histB, errHist)
+	}
+	for _, pid := range []string{idA, idC} {
+		if hist, errHist := app.history(ctx, pid, 10, 0); errHist != nil || len(hist) != 1 {
+			t.Fatalf("preserved provider %s history = %+v, %v, want 1", pid, hist, errHist)
+		}
 	}
 }
 

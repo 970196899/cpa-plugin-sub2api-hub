@@ -911,3 +911,1236 @@ test('test_noop_config_response_does_not_trigger_redundant_rerender', async () =
   await flushMicrotasks();
   assert.equal(namesUpdatedCalls, 0, 'no name change must not trigger redundant DOM rebuild');
 });
+
+function loadSiteGroupingHelpersFromHTML() {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  const startMarker = '// @site-grouping-helpers:start';
+  const endMarker = '// @site-grouping-helpers:end';
+  const start = html.indexOf(startMarker);
+  const end = html.indexOf(endMarker);
+  assert.ok(start !== -1 && end !== -1 && end > start, 'missing @site-grouping-helpers block in web/index.html');
+  const block = html.slice(start + startMarker.length, end);
+  const wrapper = `${block}
+exports.sourceKey = typeof siteItemSourceKey === 'function' ? siteItemSourceKey : undefined;
+exports.siteDomainFromOrigin = typeof siteDomainFromOrigin === 'function' ? siteDomainFromOrigin : undefined;
+exports.deriveSiteDisplayName = typeof deriveSiteDisplayName === 'function' ? deriveSiteDisplayName : undefined;
+exports.buildSiteGroups = typeof buildSiteGroups === 'function' ? buildSiteGroups : undefined;
+exports.resolveCandidateOrigins = typeof resolveCandidateOrigins === 'function' ? resolveCandidateOrigins : undefined;
+exports.effectiveConfigSource = typeof effectiveConfigSource === 'function' ? effectiveConfigSource : undefined;
+exports.checkboxGroupState = typeof checkboxGroupState === 'function' ? checkboxGroupState : undefined;
+exports.createSessionLoginRunner = typeof createSessionLoginRunner === 'function' ? createSessionLoginRunner : undefined;
+exports.createSiteConfigController = typeof createSiteConfigController === 'function' ? createSiteConfigController : undefined;
+exports.siteBalanceSummary = typeof siteBalanceSummary === 'function' ? siteBalanceSummary : undefined;
+exports.filterMonitorSites = typeof filterMonitorSites === 'function' ? filterMonitorSites : undefined;
+exports.createSiteMonitorController = typeof createSiteMonitorController === 'function' ? createSiteMonitorController : undefined;
+exports.createSiteCleanupController = typeof createSiteCleanupController === 'function' ? createSiteCleanupController : undefined;
+`;
+  const helpers = {};
+  vm.compileFunction(wrapper, ['exports', 'TextEncoder'], { filename: 'web/index.html#site-grouping-helpers' })(helpers, TextEncoder);
+  return helpers;
+}
+
+test('site-grouping: origins and naming', () => {
+  const helpers = loadSiteGroupingHelpersFromHTML();
+  const { buildSiteGroups } = helpers;
+
+  const groups = buildSiteGroups([
+    // Multi-channel common prefix trimming '-', '_', ' '
+    { sourceType: 'claude-api-key', sourceRef: 'r1', name: '星驰API-Claude', baseURL: 'https://xc.test/v1', siteOrigin: 'https://xc.test' },
+    { sourceType: 'codex-api-key', sourceRef: 'r2', name: '星驰API-gpt', baseURL: 'https://xc.test/chat', siteOrigin: 'https://xc.test' },
+    // Prefix < 2 code points after trim -> fallback to first member name (in stable sourceKey order)
+    { sourceType: 'claude-api-key', sourceRef: 's2', name: '中-乙', baseURL: 'https://short.test/v1', siteOrigin: 'https://short.test' },
+    { sourceType: 'claude-api-key', sourceRef: 's1', name: '中-甲', baseURL: 'https://short.test/v2', siteOrigin: 'https://short.test' },
+    // Surrogate pair: 𠮷野 is 2 code points -> valid prefix; 𠮷 is 1 code point -> fallback to first member
+    { sourceType: 'claude-api-key', sourceRef: 'u1', name: '𠮷野_A', baseURL: 'https://u2.test/v1', siteOrigin: 'https://u2.test' },
+    { sourceType: 'codex-api-key', sourceRef: 'u2', name: '𠮷野_B', baseURL: 'https://u2.test/v2', siteOrigin: 'https://u2.test' },
+    { sourceType: 'claude-api-key', sourceRef: 'u3', name: '𠮷-A', baseURL: 'https://u1.test/v1', siteOrigin: 'https://u1.test' },
+    { sourceType: 'codex-api-key', sourceRef: 'u4', name: '𠮷-B', baseURL: 'https://u1.test/v2', siteOrigin: 'https://u1.test' },
+    // Same display name, different identities -> both preserved; duplicate sourceKey -> first kept
+    { sourceType: 'claude-api-key', sourceRef: 'dup-1', name: 'SameName', baseURL: 'https://dup.test/v1', siteOrigin: 'https://dup.test' },
+    { sourceType: 'claude-api-key', sourceRef: 'dup-1', name: 'DuplicateShouldDrop', baseURL: 'https://dup.test/v1', siteOrigin: 'https://dup.test' },
+    { sourceType: 'codex-api-key', sourceRef: 'dup-2', name: 'SameName', baseURL: 'https://dup.test/v2', siteOrigin: 'https://dup.test' },
+    // Empty first name + no usable common prefix -> fallback address
+    { sourceType: 'claude-api-key', sourceRef: 'e1', name: '   ', baseURL: 'https://empty.test/v1', siteOrigin: 'https://empty.test' },
+    { sourceType: 'codex-api-key', sourceRef: 'e2', name: 'Beta', baseURL: 'https://empty.test/v2', siteOrigin: 'https://empty.test' },
+    // Single channel keeps trailing symbols intact
+    { sourceType: 'claude-api-key', sourceRef: 'single-1', name: 'Single-Trail-_ ', baseURL: 'https://[2001:db8::1]:8443/v1', siteOrigin: 'https://[2001:db8::1]:8443' },
+    // Invalid origins: same raw URL shares raw bucket; different raw URLs & empty URLs separate
+    { sourceType: 'claude-api-key', sourceRef: 'bad-1', name: 'Bad-A', baseURL: 'not-a-url', siteOrigin: '' },
+    { sourceType: 'codex-api-key', sourceRef: 'bad-2', name: 'Bad-B', baseURL: 'not-a-url', siteOrigin: '' },
+    { sourceType: 'claude-api-key', sourceRef: 'bad-3', name: 'BadOther', baseURL: 'other-bad', siteOrigin: '' },
+    { sourceType: 'claude-api-key', sourceRef: 'no-url-1', name: '', baseURL: '', siteOrigin: '' },
+    { sourceType: 'claude-api-key', sourceRef: 'no-url-2', name: '', baseURL: '', siteOrigin: '' }
+  ], 'zh-CN', '未命名站点');
+
+  const byKey = new Map(groups.map(g => [g.key, g]));
+  assert.equal(byKey.get('origin:https://xc.test').name, '星驰API');
+  assert.equal(byKey.get('origin:https://xc.test').domain, 'xc.test');
+  assert.equal(byKey.get('origin:https://short.test').name, '中-甲');
+  assert.equal(byKey.get('origin:https://u2.test').name, '𠮷野');
+  assert.equal(byKey.get('origin:https://u1.test').name, '𠮷-A');
+  assert.equal(byKey.get('origin:https://dup.test').members.length, 2);
+  assert.equal(byKey.get('origin:https://dup.test').name, 'SameName');
+  assert.equal(byKey.get('origin:https://empty.test').name, 'https://empty.test');
+  assert.equal(byKey.get('origin:https://[2001:db8::1]:8443').name, 'Single-Trail-_');
+  assert.equal(byKey.get('origin:https://[2001:db8::1]:8443').domain, '[2001:db8::1]:8443');
+  assert.equal(byKey.get('raw:not-a-url').members.length, 2);
+  assert.equal(byKey.get('raw:not-a-url').name, 'Bad');
+  assert.equal(byKey.get('raw:not-a-url').domain, 'not-a-url');
+  assert.equal(byKey.get('raw:other-bad').members.length, 1);
+  assert.equal(byKey.get('missing:claude-api-key\u0000no-url-1').name, '未命名站点');
+  assert.equal(byKey.get('missing:claude-api-key\u0000no-url-1').domain, '—');
+  assert.equal(byKey.get('missing:claude-api-key\u0000no-url-2').members.length, 1);
+});
+
+test('site-grouping: candidate origin requests', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  const nameHelpers = loadHelpersFromHTML();
+  const requestedBatches = [];
+
+  // 1. Deduplication, saved reuse only on exact baseURL match, chunking by UTF-8 JSON bytes, saveError propagation
+  const hugeURL = 'https://huge.test/' + 'a'.repeat(1024 * 1024);
+  const candidates = [
+    { sourceType: 'claude-api-key', sourceRef: '1', baseURL: 'https://saved.test/v1', saved: { base_url: 'https://saved.test/v1', site_origin: 'https://saved.test' } },
+    { sourceType: 'claude-api-key', sourceRef: '2', baseURL: 'https://saved.test/v2', saved: { base_url: 'https://saved.test/v1', site_origin: 'https://saved.test' } },
+    { sourceType: 'codex-api-key', sourceRef: '3', baseURL: 'https://saved.test/v2', saved: null },
+    { sourceType: 'codex-api-key', sourceRef: '4', baseURL: 'HTTPS://Relay.Test:443/v1?q=1#x', saved: null },
+    { sourceType: 'codex-api-key', sourceRef: '5', baseURL: 'not-a-url', saved: null },
+    { sourceType: 'codex-api-key', sourceRef: '6', baseURL: hugeURL, saved: null }
+  ];
+
+  const resolved = await siteHelpers.resolveCandidateOrigins(candidates, {
+    apiPrefix: '/v0/management/sub2api-hub',
+    maxBatchBytes: 70,
+    authFetch: async (url, options) => {
+      assert.equal(url, '/v0/management/sub2api-hub/provider-origins');
+      assert.equal(options.method, 'POST');
+      const body = JSON.parse(options.body);
+      requestedBatches.push(body.base_urls);
+      return {
+        origins: body.base_urls.map(u => {
+          if (u === 'https://saved.test/v2') return 'https://saved.test';
+          if (u === 'HTTPS://Relay.Test:443/v1?q=1#x') return 'https://relay.test';
+          return '';
+        }),
+        save_errors: body.base_urls.map(u => {
+          if (u === 'https://saved.test/v2') return '';
+          if (u === 'HTTPS://Relay.Test:443/v1?q=1#x') return 'Base URL must not contain a query or fragment';
+          return 'Base URL must use http or https';
+        })
+      };
+    }
+  });
+
+  // Saved exact match was NOT sent; duplicates were deduplicated; hugeURL bypassed network with too-long error
+  const allRequested = requestedBatches.flat();
+  assert.deepEqual(allRequested.sort(), [
+    'HTTPS://Relay.Test:443/v1?q=1#x',
+    'https://saved.test/v2',
+    'not-a-url'
+  ]);
+  assert.ok(requestedBatches.length >= 2, 'must split requests when exceeding maxBatchBytes');
+  assert.deepEqual(resolved.get('https://saved.test/v1'), { siteOrigin: 'https://saved.test', saveError: '' });
+  assert.deepEqual(resolved.get('https://saved.test/v2'), { siteOrigin: 'https://saved.test', saveError: '' });
+  assert.deepEqual(resolved.get('HTTPS://Relay.Test:443/v1?q=1#x'), {
+    siteOrigin: 'https://relay.test',
+    saveError: 'Base URL must not contain a query or fragment'
+  });
+  assert.deepEqual(resolved.get('not-a-url'), { siteOrigin: '', saveError: 'Base URL must use http or https' });
+  assert.deepEqual(resolved.get(hugeURL), { siteOrigin: '', saveError: 'Base URL is too long' });
+
+  // 2. Coordinator integration: malformed response leaves unresolved items undefined and marks originLoadFailed; reload recovers
+  let shouldFailOrigins = true;
+  let originFailedFlag = false;
+  const harness = createHarness(nameHelpers, {
+    initialState: {
+      providers: [
+        { id: 'p-saved', source_type: 'claude-api-key', source_ref: 's1', name: 'Saved', base_url: 'https://saved.test/v1', site_origin: 'https://saved.test', key_hint: '****1111' }
+      ]
+    },
+    authFetch: async (url, options) => {
+      if (url === '/v0/management/claude-api-key') {
+        return {
+          'claude-api-key': [
+            { 'auth-index': 's1', 'base-url': 'https://saved.test/v1', 'api-key': 'sk-1111' },
+            { 'auth-index': 's2', 'base-url': 'https://new.test/v1', 'api-key': 'sk-2222' }
+          ]
+        };
+      }
+      if (url === '/v8/management/config') {
+        const err = new Error('Not Found');
+        err.status = 404;
+        throw err;
+      }
+      if (url === '/v0/management/sub2api-hub/provider-origins') {
+        if (shouldFailOrigins) return { origins: ['https://new.test'], save_errors: [] }; // mismatched length
+        return { origins: ['https://new.test'], save_errors: [''] };
+      }
+      return {};
+    }
+  });
+
+  // Wire resolver via createProviderNameCoordinator directly to verify optional resolveOrigins dependency
+  let state = {
+    providers: [
+      { id: 'p-saved', source_type: 'claude-api-key', source_ref: 's1', name: 'Saved', base_url: 'https://saved.test/v1', site_origin: 'https://saved.test', key_hint: '****1111' }
+    ]
+  };
+  let list = [];
+  const sourceKey = item => (item.sourceType || item.source_type) + '\u0000' + (item.sourceRef || item.source_ref);
+  const coord = nameHelpers.createProviderNameCoordinator({
+    isLoggedIn: () => true,
+    isMutating: () => false,
+    getState: () => state,
+    setState: next => { state = next; },
+    getCandidates: () => list,
+    setCandidates: next => { list = next; },
+    getLanguage: () => 'zh-CN',
+    authFetch: async (url) => {
+      if (url === '/v0/management/claude-api-key') {
+        return {
+          'claude-api-key': [
+            { 'auth-index': 's1', 'base-url': 'https://saved.test/v1', 'api-key': 'sk-1111' },
+            { 'auth-index': 's2', 'base-url': 'https://new.test/v1', 'api-key': 'sk-2222' }
+          ]
+        };
+      }
+      if (url === '/v8/management/config') {
+        const err = new Error('Not Found');
+        err.status = 404;
+        throw err;
+      }
+      if (url === '/v0/management/sub2api-hub/provider-origins') {
+        if (shouldFailOrigins) return { origins: ['https://new.test'], save_errors: [] };
+        return { origins: ['https://new.test'], save_errors: [''] };
+      }
+      return {};
+    },
+    apiPrefix: '/v0/management/sub2api-hub',
+    sources: TEST_SOURCES,
+    normalizeSource: (source, rawItems) => {
+      if (source.type !== 'claude-api-key') return [];
+      return rawItems.map((item, i) => ({
+        sourceType: source.type, sourceRef: item['auth-index'], authIndex: item['auth-index'],
+        name: `Claude ${i + 1}`, baseURL: item['base-url'], apiKey: item['api-key'],
+        keyHint: '****', selected: false, saved: null, hasExplicitName: false,
+        nameTemplate: 'source', defaultNameTemplate: 'source', nameIndex: i + 1, namePart: ''
+      }));
+    },
+    syncCandidatesFromState: () => {},
+    localizeCandidate: () => {},
+    sourceKey,
+    resolveOrigins: (cands, signal) => siteHelpers.resolveCandidateOrigins(cands, {
+      apiPrefix: '/v0/management/sub2api-hub',
+      signal,
+      authFetch: async (url, opts) => {
+        if (shouldFailOrigins) return { origins: ['https://new.test'], save_errors: [] };
+        return { origins: ['https://new.test'], save_errors: [''] };
+      }
+    }),
+    onCandidatesLoaded: (_failed, originFailed) => { originFailedFlag = Boolean(originFailed); }
+  });
+
+  await coord.loadCandidates();
+  assert.equal(originFailedFlag, true, 'mismatched response shape must mark originFailed');
+  const savedCand = list.find(c => c.sourceRef === 's1');
+  const newCand = list.find(c => c.sourceRef === 's2');
+  assert.equal(savedCand.siteOrigin, 'https://saved.test');
+  assert.equal(savedCand.saveError, '');
+  assert.equal(newCand.siteOrigin, undefined, 'unresolved candidate must stay undefined on error');
+  assert.equal(newCand.saveError, undefined);
+
+  shouldFailOrigins = false;
+  await coord.loadCandidates();
+  assert.equal(originFailedFlag, false, 'reload must recover origin resolution');
+  assert.equal(list.find(c => c.sourceRef === 's2').siteOrigin, 'https://new.test');
+  assert.equal(list.find(c => c.sourceRef === 's2').saveError, '');
+});
+
+test('site-grouping: candidate auth and login generation', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  const nameHelpers = loadHelpersFromHTML();
+
+  // Part 1: Single CPA source 401/403 degrades per source; /provider-origins 401/403 throws and blocks login
+  let failedSourceCount = 0;
+  let publishedCandidates = null;
+  let rememberedSaved = false;
+  let appShown = false;
+  let rendered = false;
+  let pollScheduled = false;
+  let activeKey = '';
+  let state = null;
+  const sourceKey = item => (item.sourceType || item.source_type) + '\u0000' + (item.sourceRef || item.source_ref);
+
+  let originsStatus = 200;
+  const makeCoordinator = (authFetchFn) => nameHelpers.createProviderNameCoordinator({
+    isLoggedIn: () => Boolean(activeKey),
+    isMutating: () => false,
+    getState: () => state,
+    setState: next => { state = next; },
+    getCandidates: () => publishedCandidates || [],
+    setCandidates: next => { publishedCandidates = next; },
+    getLanguage: () => 'zh-CN',
+    authFetch: authFetchFn,
+    apiPrefix: '/v0/management/sub2api-hub',
+    sources: TEST_SOURCES.slice(0, 2),
+    normalizeSource: (source, rawItems) => rawItems.map((item, i) => ({
+      sourceType: source.type, sourceRef: item['auth-index'] || String(i),
+      name: item.name || `Item ${i + 1}`, baseURL: item['base-url'], apiKey: item['api-key'],
+      keyHint: '****', selected: false, saved: null, hasExplicitName: Boolean(item.name),
+      nameTemplate: '', defaultNameTemplate: '', nameIndex: i + 1, namePart: ''
+    })),
+    syncCandidatesFromState: () => {},
+    localizeCandidate: () => {},
+    sourceKey,
+    resolveOrigins: (cands, signal) => siteHelpers.resolveCandidateOrigins(cands, {
+      apiPrefix: '/v0/management/sub2api-hub',
+      signal,
+      authFetch: authFetchFn
+    }),
+    onCandidatesLoaded: failed => { failedSourceCount = failed; }
+  });
+
+  const authFetch401Origin = async (url) => {
+    if (url === '/v0/management/sub2api-hub/state') return { providers: [], latest_checkin_logs: [] };
+    if (url === '/v0/management/openai-compatibility') {
+      const err = new Error('Forbidden');
+      err.status = 403;
+      throw err;
+    }
+    if (url === '/v0/management/claude-api-key') {
+      return { 'claude-api-key': [{ 'auth-index': 'c1', 'base-url': 'https://a.test/v1', 'api-key': 'sk-1' }] };
+    }
+    if (url === '/v8/management/config') return {};
+    if (url === '/v0/management/sub2api-hub/provider-origins') {
+      if (originsStatus === 401) {
+        const err = new Error('Unauthorized');
+        err.status = 401;
+        throw err;
+      }
+      return { origins: ['https://a.test'], save_errors: [''] };
+    }
+    return {};
+  };
+
+  let coord = makeCoordinator(authFetch401Origin);
+  const runner = siteHelpers.createSessionLoginRunner({
+    resetCoordinators: () => coord.resetSession(),
+    setSessionKey: (key) => { activeKey = key; },
+    fetchState: () => authFetch401Origin('/v0/management/sub2api-hub/state'),
+    applyState: (next) => { state = next; },
+    loadCandidates: () => coord.loadCandidates(),
+    onRemember: () => { rememberedSaved = true; },
+    onClearRemember: () => {},
+    onShowApp: () => { appShown = true; },
+    onRenderAll: () => { rendered = true; },
+    onSchedulePoll: () => { pollScheduled = true; }
+  });
+
+  // First: /provider-origins returns 401 -> login throws 401, does NOT publish candidates, save key, showApp, renderAll, or poll
+  originsStatus = 401;
+  await assert.rejects(() => runner.login('same-key', true, 999999999), err => err.status === 401);
+  assert.equal(publishedCandidates, null, 'must not publish candidates on /provider-origins 401');
+  assert.equal(rememberedSaved, false);
+  assert.equal(appShown, false);
+  assert.equal(rendered, false);
+  assert.equal(pollScheduled, false);
+
+  // Second: /provider-origins succeeds while one CPA source returns 403 -> degrades gracefully, reports failed=1, keeps claude candidate
+  originsStatus = 200;
+  await runner.login('same-key', true, 999999999);
+  assert.equal(failedSourceCount, 1);
+  assert.equal(publishedCandidates.length, 1);
+  assert.equal(publishedCandidates[0].siteOrigin, 'https://a.test');
+  assert.equal(appShown, true);
+  assert.equal(rendered, true);
+  assert.equal(pollScheduled, true);
+
+  // Part 2: Re-login with SAME key after logout; stale first login resolving or rejecting must not touch session 2
+  const firstStateGate = deferred();
+  const secondStateGate = deferred();
+  let stateCall = 0;
+  let stateAppliedLog = [];
+  let appShownCount = 0;
+  let activeKey2 = '';
+  let state2 = null;
+  let cands2 = [];
+  const authFetchGen = async (url) => {
+    if (url === '/v0/management/sub2api-hub/state') {
+      stateCall++;
+      return stateCall === 1 ? firstStateGate.promise : secondStateGate.promise;
+    }
+    if (url === '/v0/management/claude-api-key') {
+      return { 'claude-api-key': [{ 'auth-index': 'c2', 'base-url': 'https://b.test/v1', 'api-key': 'sk-2' }] };
+    }
+    if (url === '/v0/management/sub2api-hub/provider-origins') {
+      return { origins: ['https://b.test'], save_errors: [''] };
+    }
+    return {};
+  };
+  const coord2 = nameHelpers.createProviderNameCoordinator({
+    isLoggedIn: () => Boolean(activeKey2),
+    isMutating: () => false,
+    getState: () => state2,
+    setState: next => { state2 = next; },
+    getCandidates: () => cands2,
+    setCandidates: next => { cands2 = next; },
+    getLanguage: () => 'zh-CN',
+    authFetch: authFetchGen,
+    apiPrefix: '/v0/management/sub2api-hub',
+    sources: [TEST_SOURCES[1]],
+    normalizeSource: (source, rawItems) => rawItems.map((item, i) => ({
+      sourceType: source.type, sourceRef: item['auth-index'],
+      name: `C ${i + 1}`, baseURL: item['base-url'], apiKey: item['api-key'],
+      keyHint: '****', selected: false, saved: null, hasExplicitName: false,
+      nameTemplate: '', defaultNameTemplate: '', nameIndex: i + 1, namePart: ''
+    })),
+    syncCandidatesFromState: () => {},
+    localizeCandidate: () => {},
+    sourceKey,
+    resolveOrigins: (cands, signal) => siteHelpers.resolveCandidateOrigins(cands, {
+      apiPrefix: '/v0/management/sub2api-hub',
+      signal,
+      authFetch: authFetchGen
+    })
+  });
+  const runner2 = siteHelpers.createSessionLoginRunner({
+    resetCoordinators: () => coord2.resetSession(),
+    setSessionKey: (key) => { activeKey2 = key; },
+    fetchState: () => authFetchGen('/v0/management/sub2api-hub/state'),
+    applyState: (next) => { state2 = next; stateAppliedLog.push(next.tag); },
+    loadCandidates: () => coord2.loadCandidates(),
+    onRemember: () => {},
+    onClearRemember: () => {},
+    onShowApp: () => { appShownCount++; },
+    onRenderAll: () => {},
+    onSchedulePoll: () => {}
+  });
+
+  const login1 = runner2.login('same-key', false, undefined);
+  runner2.invalidateSession(); // simulates showLogin/logout
+  const login2 = runner2.login('same-key', false, undefined);
+  secondStateGate.resolve({ tag: 'session-2', providers: [] });
+  const r2 = await login2;
+  assert.equal(r2.aborted, false);
+  assert.deepEqual(stateAppliedLog, ['session-2']);
+  assert.equal(appShownCount, 1);
+
+  // Now stale login1 rejects with 401 — must be swallowed as stale and must not clobber session 2
+  const staleErr = new Error('Unauthorized');
+  staleErr.status = 401;
+  firstStateGate.reject(staleErr);
+  const r1 = await login1;
+  assert.equal(r1.aborted, true);
+  assert.equal(activeKey2, 'same-key');
+  assert.deepEqual(stateAppliedLog, ['session-2']);
+  assert.equal(appShownCount, 1);
+});
+
+function createSiteConfigTestHarness(siteHelpers, { initialState, initialCandidates, onPut, onConfirm, initialWriteBlocked = false }) {
+  let state = initialState;
+  let candidates = initialCandidates;
+  let writeBlocked = initialWriteBlocked;
+  let mutating = false;
+  let sessionGen = 1;
+  let renderCount = 0;
+  let monitorRenders = 0;
+  let refreshCalls = 0;
+  const confirmCalls = [];
+  const putPayloads = [];
+  const toasts = [];
+  const errors = [];
+
+  const dict = {
+    'site.unnamed': '未命名站点',
+    'config.monitorAria': '监控 {name}',
+    'config.missingCPA': ' · CPA 中未发现',
+    'config.inheritProxy': '继承全局代理',
+    'config.saveProxy': '保存代理',
+    'config.clearDedicatedProxy': '清除专属代理',
+    'config.monitored': '已纳入监控',
+    'config.partialMonitored': '部分监控 ({selected}/{total})',
+    'config.unmonitored': '未监控',
+    'config.channelCount': '{count} 条渠道',
+    'config.expand': '展开',
+    'config.collapse': '收起',
+    'config.unselectAll': '取消全部',
+    'config.proxyNoAutoInherit': '新增渠道不会自动继承；保存代理后统一应用到当前已勾选渠道',
+    'config.savedBaseURLInUse': '当前沿用已存地址：{url}',
+    'confirm.removeProvider': '移出“{name}”将删除该供应商的已保存探测历史，确定继续？',
+    'confirm.removeSite': '取消监控“{name}”下已勾选的 {count} 条渠道？这将同时删除对应的历史记录。',
+    'confirm.removeCheckinSuffix': '同时将清理相应站点的每日签到配置与记录。',
+    'message.providerAdded': '{name} 已纳入监控',
+    'message.providerRemoved': '{name} 已移出监控',
+    'message.siteAdded': '{name} 已纳入监控',
+    'message.siteRemoved': '{name} 已移出监控',
+    'message.dedicatedProxySaved': '{name} 的专属代理已保存',
+    'message.dedicatedProxyCleared': '{name} 的专属代理已清除',
+    'settings.configured': '已配置：{hint}',
+    'error.enterDedicatedProxy': '请输入专属代理地址；如需删除请使用“清除专属代理”'
+  };
+  const t = (key, vars = {}) => {
+    let text = dict[key] ?? key;
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+    return text;
+  };
+  const escapeHTML = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
+  const sourceKey = siteHelpers.sourceKey;
+
+  const syncCandidatesFromState = () => {
+    const saved = new Map((state?.providers || []).map(p => [sourceKey(p), p]));
+    candidates = candidates.filter(c => !c.missing || saved.has(sourceKey(c)));
+    candidates.forEach(c => {
+      c.saved = saved.get(sourceKey(c)) || null;
+      c.selected = Boolean(c.saved);
+      if (c.saved && c.saved.base_url === c.baseURL && typeof c.saved.site_origin === 'string') {
+        c.siteOrigin = c.saved.site_origin;
+        c.saveError = '';
+      }
+      saved.delete(sourceKey(c));
+    });
+    for (const p of saved.values()) {
+      const hasOrigin = typeof p.site_origin === 'string';
+      candidates.push({
+        sourceType: p.source_type, sourceRef: p.source_ref, name: p.name, baseURL: p.base_url,
+        siteOrigin: hasOrigin ? p.site_origin : undefined, saveError: hasOrigin ? '' : undefined,
+        apiKey: '', keyHint: p.key_hint, saved: p, selected: true, missing: true
+      });
+    }
+  };
+
+  let lastRendered = { rowsHTML: '', sites: [] };
+  const controller = siteHelpers.createSiteConfigController({
+    t,
+    escapeHTML,
+    sourceLabel: type => type,
+    getLanguage: () => 'zh-CN',
+    getState: () => state,
+    setStateProviders: response => { state.providers = response.providers || []; },
+    getCandidates: () => candidates,
+    syncCandidatesFromState,
+    isBusy: () => mutating || Boolean(state?.active_batch) || Boolean(state?.active_checkin),
+    setMutating: next => { mutating = next; },
+    isWriteBlocked: () => writeBlocked || candidates.some(c => typeof c.siteOrigin !== 'string' || typeof c.saveError !== 'string'),
+    getSessionGen: () => sessionGen,
+    confirm: msg => {
+      confirmCalls.push(msg);
+      return onConfirm ? onConfirm(msg) : true;
+    },
+    putProviders: async payload => {
+      putPayloads.push(payload);
+      if (onPut) {
+        const custom = await onPut(payload);
+        if (custom !== undefined) return custom;
+      }
+      const next = payload.map((p, idx) => ({
+        id: p.id || `new-${idx + 1}`,
+        source_type: p.source_type,
+        source_ref: p.source_ref,
+        name: p.name,
+        base_url: p.base_url,
+        site_origin: p.base_url.startsWith('https://xc.test') ? 'https://xc.test'
+          : p.base_url.startsWith('https://relay.test') ? 'https://relay.test'
+          : p.base_url.startsWith('https://other.test') ? 'https://other.test'
+          : '',
+        key_hint: '****',
+        proxy_configured: p.proxy_url !== undefined ? Boolean(p.proxy_url) : Boolean((state.providers || []).find(s => s.id === p.id)?.proxy_configured),
+        proxy_hint: p.proxy_url !== undefined ? (p.proxy_url ? 'http://proxy-hint' : '') : ((state.providers || []).find(s => s.id === p.id)?.proxy_hint || '')
+      }));
+      return { providers: next };
+    },
+    beforeMutation: () => {},
+    afterMutation: () => {},
+    flushPendingSync: () => {},
+    reloadCheckinAfterMutation: async () => {},
+    onRenderView: snapshot => { renderCount++; lastRendered = snapshot; },
+    onMonitorUpdated: () => { monitorRenders++; },
+    onToast: (msg, isErr) => { toasts.push({ msg, isErr: Boolean(isErr) }); },
+    onActionError: err => { errors.push(err); }
+  });
+
+  return {
+    controller,
+    getState: () => state,
+    setState: next => { state = next; },
+    getCandidates: () => candidates,
+    setCandidates: next => { candidates = next; },
+    setWriteBlocked: next => { writeBlocked = next; },
+    bumpSessionGen: () => { sessionGen++; mutating = false; controller.resetSession(); },
+    getLastRendered: () => lastRendered,
+    getRenderCount: () => renderCount,
+    getConfirmCalls: () => confirmCalls,
+    getPutPayloads: () => putPayloads,
+    getToasts: () => toasts,
+    getErrors: () => errors,
+    getRefreshCalls: () => refreshCalls,
+    getMonitorRenders: () => monitorRenders
+  };
+}
+
+test('site-config: tri-state selection and confirmation', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  assert.equal(typeof siteHelpers.createSiteConfigController, 'function', 'createSiteConfigController must be exported');
+
+  // 1. Half-selected site A(selected) + B(unselected) + cross-site C(selected)
+  let confirmAnswer = true;
+  let putBehavior = null;
+  const h = createSiteConfigTestHarness(siteHelpers, {
+    initialState: {
+      providers: [
+        { id: 'id-a', source_type: 'claude-api-key', source_ref: 'ref-a', name: '星驰API-Claude', base_url: 'https://xc.test/v1', site_origin: 'https://xc.test', key_hint: '****a', proxy_configured: false, proxy_hint: '' },
+        { id: 'id-c', source_type: 'codex-api-key', source_ref: 'ref-c', name: 'OtherSite', base_url: 'https://other.test/v1', site_origin: 'https://other.test', key_hint: '****c', proxy_configured: true, proxy_hint: 'http://other-proxy' }
+      ]
+    },
+    initialCandidates: [
+      { sourceType: 'claude-api-key', sourceRef: 'ref-a', name: '星驰API-Claude', baseURL: 'https://xc.test/v1', siteOrigin: 'https://xc.test', saveError: '', apiKey: 'sk-a', keyHint: '****a', selected: true, saved: { id: 'id-a', source_type: 'claude-api-key', source_ref: 'ref-a', name: '星驰API-Claude', base_url: 'https://xc.test/v1', site_origin: 'https://xc.test', proxy_configured: false, proxy_hint: '' } },
+      { sourceType: 'codex-api-key', sourceRef: 'ref-b', name: '星驰API-gpt', baseURL: 'https://xc.test/chat', siteOrigin: 'https://xc.test', saveError: '', apiKey: 'sk-b', keyHint: '****b', selected: false, saved: null },
+      { sourceType: 'codex-api-key', sourceRef: 'ref-c', name: 'OtherSite', baseURL: 'https://other.test/v1', siteOrigin: 'https://other.test', saveError: '', apiKey: 'sk-c', keyHint: '****c', selected: true, saved: { id: 'id-c', source_type: 'codex-api-key', source_ref: 'ref-c', name: 'OtherSite', base_url: 'https://other.test/v1', site_origin: 'https://other.test', proxy_configured: true, proxy_hint: 'http://other-proxy' } }
+    ],
+    onConfirm: () => confirmAnswer,
+    onPut: payload => (putBehavior ? putBehavior(payload) : undefined)
+  });
+
+  const snap0 = h.controller.render();
+  const xc0 = snap0.sites.find(s => s.key === 'origin:https://xc.test');
+  assert.equal(xc0.name, '星驰API');
+  assert.deepEqual(xc0.checkboxState, { checked: false, indeterminate: true });
+  assert.equal(xc0.showUnselectAll, true, 'half-selected site must offer unselect-all button');
+
+  // Expand does NOT send PUT
+  h.controller.toggleExpand('origin:https://xc.test');
+  assert.equal(h.getPutPayloads().length, 0);
+  assert.equal(h.controller.isExpanded('origin:https://xc.test'), true);
+
+  // Clicking half-selected master checkbox selects all (A + B) in one PUT, keeping C
+  await h.controller.setSiteSelection('origin:https://xc.test', true);
+  assert.equal(h.getConfirmCalls().length, 0);
+  assert.equal(h.getPutPayloads().length, 1);
+  assert.deepEqual(h.getPutPayloads()[0].map(p => p.source_ref).sort(), ['ref-a', 'ref-b', 'ref-c']);
+  assert.equal(h.getRefreshCalls(), 0);
+  const xcFull = h.getLastRendered().sites.find(s => s.key === 'origin:https://xc.test');
+  assert.deepEqual(xcFull.checkboxState, { checked: true, indeterminate: false });
+
+  // Removing single child B while A remains on same origin -> single confirm WITHOUT checkin suffix
+  confirmAnswer = true;
+  await h.controller.setSiteSelection('origin:https://xc.test', false, 'codex-api-key\u0000ref-b');
+  assert.equal(h.getConfirmCalls().length, 1);
+  assert.match(h.getConfirmCalls()[0], /星驰API-gpt/);
+  assert.match(h.getConfirmCalls()[0], /探测历史/);
+  assert.doesNotMatch(h.getConfirmCalls()[0], /每日签到/);
+
+  // Half-selected "unselect all" triggers ONE site confirm WITH checkin suffix; cancel keeps state & sends no PUT
+  confirmAnswer = false;
+  const putsBeforeCancel = h.getPutPayloads().length;
+  await h.controller.setSiteSelection('origin:https://xc.test', false);
+  assert.equal(h.getConfirmCalls().length, 2);
+  assert.match(h.getConfirmCalls()[1], /星驰API/);
+  assert.match(h.getConfirmCalls()[1], /1 条渠道/);
+  assert.match(h.getConfirmCalls()[1], /历史记录/);
+  assert.match(h.getConfirmCalls()[1], /每日签到配置与记录/);
+  assert.equal(h.getPutPayloads().length, putsBeforeCancel);
+  assert.deepEqual(h.getLastRendered().sites.find(s => s.key === 'origin:https://xc.test').checkboxState, { checked: false, indeterminate: true });
+
+  // Re-select B, then full-site uncheck -> ONE confirm listing 2 channels + checkin suffix, and 409 error leaves selection unchanged
+  confirmAnswer = true;
+  await h.controller.setSiteSelection('origin:https://xc.test', true);
+  putBehavior = async () => { const err = new Error('Conflict'); err.status = 409; throw err; };
+  await h.controller.setSiteSelection('origin:https://xc.test', false);
+  assert.match(h.getConfirmCalls().at(-1), /2 条渠道/);
+  assert.match(h.getConfirmCalls().at(-1), /每日签到配置与记录/);
+  assert.equal(h.getCandidates().filter(c => c.siteOrigin === 'https://xc.test' && c.selected).length, 2, '409 must keep previous selection');
+  putBehavior = null;
+
+  // Origin resolution failed -> writeBlocked prevents even confirmation dialog or PUT
+  h.setWriteBlocked(true);
+  const confirmsBeforeBlocked = h.getConfirmCalls().length;
+  const putsBeforeBlocked = h.getPutPayloads().length;
+  await h.controller.setSiteSelection('origin:https://xc.test', false);
+  assert.equal(h.getConfirmCalls().length, confirmsBeforeBlocked, 'writeBlocked must not even open confirm dialog');
+  assert.equal(h.getPutPayloads().length, putsBeforeBlocked);
+  h.setWriteBlocked(false);
+
+  // Saved empty site_origin (legacy invalid origin) removal must NOT mention check-in site deletion
+  h.setState({
+    providers: [
+      { id: 'id-raw', source_type: 'claude-api-key', source_ref: 'ref-raw', name: 'RawLegacy', base_url: 'not-a-url', site_origin: '', key_hint: '****r', proxy_configured: false, proxy_hint: '' }
+    ]
+  });
+  h.setCandidates([
+    { sourceType: 'claude-api-key', sourceRef: 'ref-raw', name: 'RawLegacy', baseURL: 'not-a-url', siteOrigin: '', saveError: '', apiKey: 'sk-r', keyHint: '****r', selected: true, saved: h.getState().providers[0] }
+  ]);
+  h.controller.render();
+  const cCount = h.getConfirmCalls().length;
+  await h.controller.setSiteSelection('raw:not-a-url', false);
+  assert.equal(h.getConfirmCalls().length, cCount + 1);
+  assert.doesNotMatch(h.getConfirmCalls().at(-1), /每日签到/);
+
+  // Saved provider whose candidate URL moved to another origin: removing it checks OLD persisted origin against predicted remaining origins
+  h.setState({
+    providers: [
+      { id: 'id-m1', source_type: 'claude-api-key', source_ref: 'm1', name: 'Moved-1', base_url: 'https://old.test/v1', site_origin: 'https://old.test', key_hint: '****1', proxy_configured: false, proxy_hint: '' },
+      { id: 'id-m2', source_type: 'codex-api-key', source_ref: 'm2', name: 'StillOld-2', base_url: 'https://old.test/v2', site_origin: 'https://old.test', key_hint: '****2', proxy_configured: false, proxy_hint: '' }
+    ]
+  });
+  h.setCandidates([
+    { sourceType: 'claude-api-key', sourceRef: 'm1', name: 'Moved-1', baseURL: 'https://new.test/v1', siteOrigin: 'https://new.test', saveError: '', apiKey: 'sk-1', keyHint: '****1', selected: true, saved: h.getState().providers[0] },
+    { sourceType: 'codex-api-key', sourceRef: 'm2', name: 'StillOld-2', baseURL: 'https://old.test/v2', siteOrigin: 'https://old.test', saveError: '', apiKey: 'sk-2', keyHint: '****2', selected: true, saved: h.getState().providers[1] }
+  ]);
+  h.controller.render();
+  // Removing m1 (persisted under https://old.test) while m2 still keeps https://old.test -> NO checkin suffix
+  await h.controller.setSiteSelection('origin:https://new.test', false);
+  assert.doesNotMatch(h.getConfirmCalls().at(-1), /每日签到/);
+});
+
+test('site-config: mixed savable and read-only candidates', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+
+  // Mixed site: A valid, B has query/fragment saveError; plus read-only site D (only unsavable)
+  const h = createSiteConfigTestHarness(siteHelpers, {
+    initialState: { providers: [] },
+    initialCandidates: [
+      { sourceType: 'claude-api-key', sourceRef: 'a', name: 'Relay-A', baseURL: 'https://relay.test/v1', siteOrigin: 'https://relay.test', saveError: '', apiKey: 'sk-a', keyHint: '****a', selected: false, saved: null },
+      { sourceType: 'codex-api-key', sourceRef: 'b', name: 'Relay-B', baseURL: 'https://relay.test/v1?q=1#x', siteOrigin: 'https://relay.test', saveError: 'Base URL must not contain a query or fragment <script>', apiKey: 'sk-b', keyHint: '****b', selected: false, saved: null },
+      { sourceType: 'codex-api-key', sourceRef: 'd', name: 'BadOnly', baseURL: 'ftp://bad.test/v1', siteOrigin: '', saveError: 'Base URL must use http or https', apiKey: 'sk-d', keyHint: '****d', selected: false, saved: null }
+    ]
+  });
+
+  h.controller.toggleExpand('origin:https://relay.test');
+  const snap = h.controller.render();
+  const relaySite = snap.sites.find(s => s.key === 'origin:https://relay.test');
+  const badSite = snap.sites.find(s => s.key === 'raw:ftp://bad.test/v1');
+  assert.equal(relaySite.members.length, 2, 'channel count must still show total 2');
+  assert.equal(badSite.readOnly, true);
+  assert.ok(snap.rowsHTML.includes('&lt;script&gt;'), 'saveError must be HTML-escaped');
+  assert.ok(!snap.rowsHTML.includes('<script>'));
+
+  // Direct calls on unsavable child B or read-only site D do nothing
+  await h.controller.setSiteSelection('origin:https://relay.test', true, 'codex-api-key\u0000b');
+  await h.controller.setSiteSelection('raw:ftp://bad.test/v1', true);
+  await h.controller.setSiteProxy('raw:ftp://bad.test/v1', false);
+  assert.equal(h.getPutPayloads().length, 0);
+
+  // Select all on mixed site submits ONLY A (raw baseURL preserved), master becomes checked (not indeterminate)
+  await h.controller.setSiteSelection('origin:https://relay.test', true);
+  assert.equal(h.getPutPayloads().length, 1);
+  assert.deepEqual(h.getPutPayloads()[0].map(p => [p.source_ref, p.base_url]), [['a', 'https://relay.test/v1']]);
+  const relayAfter = h.getLastRendered().sites.find(s => s.key === 'origin:https://relay.test');
+  assert.equal(relayAfter.members.length, 2);
+  assert.deepEqual(relayAfter.checkboxState, { checked: true, indeterminate: false });
+
+  // Save & clear proxy on mixed site covers ONLY A, never B
+  h.controller.setSiteProxyDraft('origin:https://relay.test', 'http://127.0.0.1:7890');
+  await h.controller.setSiteProxy('origin:https://relay.test', false);
+  assert.equal(h.getPutPayloads().at(-1).length, 1);
+  assert.equal(h.getPutPayloads().at(-1)[0].source_ref, 'a');
+  assert.equal(h.getPutPayloads().at(-1)[0].proxy_url, 'http://127.0.0.1:7890');
+
+  await h.controller.setSiteProxy('origin:https://relay.test', true);
+  assert.equal(h.getPutPayloads().at(-1).length, 1);
+  assert.equal(h.getPutPayloads().at(-1)[0].proxy_url, '');
+
+  // Saved provider A whose CPA baseURL later became invalid & points to another origin:
+  // grouped under persisted origin, PUT keeps saved base_url & omits candidate api_key, cannot re-add after removal
+  const savedA = { id: 'saved-a', source_type: 'claude-api-key', source_ref: 'a', name: 'Relay-A', base_url: 'https://relay.test/v1', site_origin: 'https://relay.test', key_hint: '****old', proxy_configured: false, proxy_hint: '' };
+  const h2 = createSiteConfigTestHarness(siteHelpers, {
+    initialState: { providers: [savedA] },
+    initialCandidates: [
+      { sourceType: 'claude-api-key', sourceRef: 'a', name: 'Relay-A', baseURL: 'https://evil.test/v1?q=1', siteOrigin: 'https://evil.test', saveError: 'Base URL must not contain a query or fragment', apiKey: 'sk-new-evil-key', keyHint: '****new', selected: true, saved: savedA }
+    ]
+  });
+  h2.controller.toggleExpand('origin:https://relay.test');
+  const snap2 = h2.controller.render();
+  assert.ok(snap2.sites.some(s => s.key === 'origin:https://relay.test'), 'must stay under persisted site origin');
+  assert.ok(snap2.rowsHTML.includes('https://evil.test/v1?q=1'));
+  assert.ok(snap2.rowsHTML.includes('https://relay.test/v1'));
+
+  h2.controller.setSiteProxyDraft('origin:https://relay.test', 'http://127.0.0.1:9999');
+  await h2.controller.setSiteProxy('origin:https://relay.test', false);
+  const proxyPut = h2.getPutPayloads().at(-1);
+  assert.equal(proxyPut.length, 1);
+  assert.equal(proxyPut[0].id, 'saved-a');
+  assert.equal(proxyPut[0].base_url, 'https://relay.test/v1', 'must keep persisted base_url');
+  assert.equal('api_key' in proxyPut[0], false, 'must NOT send CPA candidate api_key on invalid fallback');
+
+  // Remove A after confirm -> now A is unselected with saveError and cannot be re-added
+  await h2.controller.setSiteSelection('origin:https://relay.test', false);
+  assert.equal(h2.getState().providers.length, 0);
+  const putsBeforeReadd = h2.getPutPayloads().length;
+  await h2.controller.setSiteSelection('origin:https://evil.test', true);
+  assert.equal(h2.getPutPayloads().length, putsBeforeReadd, 'cannot re-add removed provider with invalid CPA URL');
+});
+
+test('site-config: explicit proxy and session boundary', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  const savedA = { id: 'id-a', source_type: 'claude-api-key', source_ref: 'ref-a', name: '星驰API-Claude', base_url: 'https://xc.test/v1', site_origin: 'https://xc.test', key_hint: '****a', proxy_configured: true, proxy_hint: 'http://hint-a:7890' };
+  const savedC = { id: 'id-c', source_type: 'codex-api-key', source_ref: 'ref-c', name: 'OtherSite', base_url: 'https://other.test/v1', site_origin: 'https://other.test', key_hint: '****c', proxy_configured: true, proxy_hint: 'http://hint-c:7891' };
+
+  let failNextPut = false;
+  let putGate = null;
+  const h = createSiteConfigTestHarness(siteHelpers, {
+    initialState: { providers: [savedA, savedC] },
+    initialCandidates: [
+      { sourceType: 'claude-api-key', sourceRef: 'ref-a', name: '星驰API-Claude', baseURL: 'https://xc.test/v1', siteOrigin: 'https://xc.test', saveError: '', apiKey: 'sk-a', keyHint: '****a', selected: true, saved: savedA },
+      { sourceType: 'codex-api-key', sourceRef: 'ref-b', name: '星驰API-gpt', baseURL: 'https://xc.test/chat', siteOrigin: 'https://xc.test', saveError: '', apiKey: 'sk-b', keyHint: '****b', selected: false, saved: null },
+      { sourceType: 'codex-api-key', sourceRef: 'ref-c', name: 'OtherSite', baseURL: 'https://other.test/v1', siteOrigin: 'https://other.test', saveError: '', apiKey: 'sk-c', keyHint: '****c', selected: true, saved: savedC }
+    ],
+    onPut: async payload => {
+      if (putGate) await putGate.promise;
+      if (failNextPut) {
+        failNextPut = false;
+        throw new Error('proxy rejected');
+      }
+      return {
+        providers: payload.map((p, idx) => ({
+          id: p.id || `new-${idx + 1}`,
+          source_type: p.source_type,
+          source_ref: p.source_ref,
+          name: p.name,
+          base_url: p.base_url,
+          site_origin: p.base_url.startsWith('https://xc.test') ? 'https://xc.test' : 'https://other.test',
+          key_hint: '****',
+          proxy_configured: p.proxy_url !== undefined ? Boolean(p.proxy_url) : Boolean((h.getState().providers || []).find(s => s.id === p.id)?.proxy_configured),
+          proxy_hint: p.proxy_url !== undefined ? (p.proxy_url ? 'http://saved-hint' : '') : ((h.getState().providers || []).find(s => s.id === p.id)?.proxy_hint || '')
+        }))
+      };
+    }
+  });
+
+  // Draft input does not prefill hint into password value; hint is placeholder only
+  const snap0 = h.controller.render();
+  const xc0 = snap0.sites.find(s => s.key === 'origin:https://xc.test');
+  assert.equal(xc0.proxyHint, 'http://hint-a:7890');
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://xc.test'), '');
+
+  // Type draft, then select B -> PUT must NOT include proxy_url, draft stays intact
+  h.controller.setSiteProxyDraft('origin:https://xc.test', 'http://u:secret-draft@127.0.0.1:8080');
+  await h.controller.setSiteSelection('origin:https://xc.test', true, 'codex-api-key\u0000ref-b');
+  const selectPayload = h.getPutPayloads().at(-1);
+  assert.ok(selectPayload.every(p => !('proxy_url' in p)), 'selecting channel must never submit proxy draft');
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://xc.test'), 'http://u:secret-draft@127.0.0.1:8080');
+
+  // Remove B then re-select B -> still no proxy_url in PUT, draft still kept
+  await h.controller.setSiteSelection('origin:https://xc.test', false, 'codex-api-key\u0000ref-b');
+  await h.controller.setSiteSelection('origin:https://xc.test', true, 'codex-api-key\u0000ref-b');
+  assert.ok(h.getPutPayloads().at(-1).every(p => !('proxy_url' in p)));
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://xc.test'), 'http://u:secret-draft@127.0.0.1:8080');
+
+  // Explicit save fails -> draft is preserved for retry
+  failNextPut = true;
+  await assert.rejects(() => h.controller.setSiteProxy('origin:https://xc.test', false), /proxy rejected/);
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://xc.test'), 'http://u:secret-draft@127.0.0.1:8080');
+
+  // Retry succeeds -> A & B receive same proxy_url, C has NO proxy_url field, draft cleared
+  await h.controller.setSiteProxy('origin:https://xc.test', false);
+  const savePayload = h.getPutPayloads().at(-1);
+  assert.equal(savePayload.find(p => p.source_ref === 'ref-a').proxy_url, 'http://u:secret-draft@127.0.0.1:8080');
+  assert.equal(savePayload.find(p => p.source_ref === 'ref-b').proxy_url, 'http://u:secret-draft@127.0.0.1:8080');
+  assert.equal('proxy_url' in savePayload.find(p => p.source_ref === 'ref-c'), false);
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://xc.test'), '');
+
+  // Explicit clear -> A & B receive '', C has NO proxy_url field
+  await h.controller.setSiteProxy('origin:https://xc.test', true);
+  const clearPayload = h.getPutPayloads().at(-1);
+  assert.equal(clearPayload.find(p => p.source_ref === 'ref-a').proxy_url, '');
+  assert.equal(clearPayload.find(p => p.source_ref === 'ref-b').proxy_url, '');
+  assert.equal('proxy_url' in clearPayload.find(p => p.source_ref === 'ref-c'), false);
+
+  // Logout while PUT is in flight -> stale completion must not overwrite new session state or drafts
+  putGate = deferred();
+  h.controller.setSiteProxyDraft('origin:https://xc.test', 'http://stale-draft:1111');
+  const inFlight = h.controller.setSiteProxy('origin:https://xc.test', false);
+  h.bumpSessionGen(); // simulates logout + new session
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://xc.test'), '');
+  h.setState({ providers: [{ id: 'new-session-p', source_type: 'claude-api-key', source_ref: 's2', name: 'S2', base_url: 'https://s2.test/v1', site_origin: 'https://s2.test', key_hint: '****' }] });
+  putGate.resolve();
+  await inFlight;
+  assert.deepEqual(h.getState().providers.map(p => p.id), ['new-session-p'], 'stale PUT must not clobber new session');
+
+  // Stale PUT rejecting with 401 after logout/re-login must be swallowed and NOT leak to runAction/handleActionError
+  const staleErrGate = deferred();
+  putGate = staleErrGate;
+  failNextPut = false;
+  h.setCandidates([
+    { sourceType: 'claude-api-key', sourceRef: 's2', name: 'S2', baseURL: 'https://s2.test/v1', siteOrigin: 'https://s2.test', saveError: '', apiKey: 'sk-s2', keyHint: '****', selected: true, saved: h.getState().providers[0] }
+  ]);
+  h.controller.setSiteProxyDraft('origin:https://s2.test', 'http://stale-401:8080');
+  const staleRejectingPut = h.controller.setSiteProxy('origin:https://s2.test', false);
+  h.bumpSessionGen(); // simulates logout + new session
+  h.controller.setSiteProxyDraft('origin:https://s2.test', 'http://fresh-session-draft:9090');
+  const err401 = new Error('Unauthorized');
+  err401.status = 401;
+  staleErrGate.reject(err401);
+  await assert.doesNotReject(() => staleRejectingPut, 'stale setSiteProxy 401 rejection must not bubble to runAction/handleActionError');
+  assert.equal(h.getErrors().length, 0);
+  assert.equal(h.controller.getSiteProxyDraft('origin:https://s2.test'), 'http://fresh-session-draft:9090');
+});
+
+test('site-monitor: balance search and detail', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  assert.equal(typeof siteHelpers.siteBalanceSummary, 'function', 'siteBalanceSummary must be exported');
+  assert.equal(typeof siteHelpers.filterMonitorSites, 'function', 'filterMonitorSites must be exported');
+  assert.equal(typeof siteHelpers.createSiteMonitorController, 'function', 'createSiteMonitorController must be exported');
+
+  // 1. Representative balance: A failed (newer), B succeeded with 0 USD & 0x multiplier, C succeeded with 9 USD
+  const pA = {
+    id: 'id-a', source_type: 'claude-api-key', source_ref: 'a', name: '星驰API-Claude',
+    base_url: 'https://xc.test/v1', site_origin: 'https://xc.test', key_hint: '****a',
+    updated_at: '2026-12-03T12:00:00Z',
+    latest: { id: 10, success: false, observed_at: '2026-12-03T11:30:00Z', error: 'timeout' }
+  };
+  const pB = {
+    id: 'id-b', source_type: 'codex-api-key', source_ref: 'b', name: '星驰API-gpt',
+    base_url: 'https://xc.test/chat', site_origin: 'https://xc.test', key_hint: '****b',
+    updated_at: '2026-12-03T08:00:00Z',
+    latest: {
+      id: 11, success: true, is_valid: true, observed_at: '2026-12-03T10:00:00Z',
+      remaining: 0, unit: 'USD', plan_name: 'Plan-B',
+      billing: { effective_rate_multiplier: 0 }
+    }
+  };
+  const pC = {
+    id: 'id-c', source_type: 'openai-compatibility', source_ref: 'c', name: '星驰API-extra',
+    base_url: 'https://xc.test/openai', site_origin: 'https://xc.test', key_hint: '****c',
+    updated_at: '2026-12-03T07:00:00Z',
+    latest: {
+      id: 12, success: true, is_valid: true, observed_at: '2026-12-03T09:00:00Z',
+      remaining: 9, unit: 'CNY', plan_name: 'Plan-C',
+      billing: { effective_rate_multiplier: 1.5 }
+    }
+  };
+  const sites = siteHelpers.buildSiteGroups([pA, pB, pC], 'zh-CN', '未命名站点');
+  assert.equal(sites.length, 1);
+  const summary = siteHelpers.siteBalanceSummary(sites[0]);
+  assert.equal(summary.hasSnapshots, true);
+  assert.equal(summary.snapshot.id, 11, 'must pick first valid numeric snapshot (B=0 USD), never sum or skip zero');
+  assert.equal(summary.snapshot.remaining, 0);
+  assert.equal(summary.observedAt, '2026-12-03T11:30:00Z', 'observedAt must pick latest observation even from failed attempt, not updated_at');
+
+  // Edge cases: is_valid:false skipped, rule-based fallback, unlimited, only-failed, zero-snapshots
+  const invalidSnap = { id: 'i1', source_type: 'claude-api-key', source_ref: '1', name: 'S1', base_url: 'https://s1.test/v1', site_origin: 'https://s1.test', latest: { id: 1, success: true, is_valid: false, remaining: 50, unit: 'USD', observed_at: '2026-12-03T09:00:00Z' } };
+  const ruleSnap = { id: 'i2', source_type: 'codex-api-key', source_ref: '2', name: 'S2', base_url: 'https://s1.test/v2', site_origin: 'https://s1.test', latest: { id: 2, success: true, is_valid: true, observed_at: '2026-12-03T08:00:00Z' } };
+  const ruleSite = siteHelpers.buildSiteGroups([invalidSnap, ruleSnap], 'zh-CN', '未命名站点')[0];
+  assert.equal(siteHelpers.siteBalanceSummary(ruleSite).snapshot.id, 2, 'must skip is_valid:false and fall back to rule-based valid snapshot');
+
+  const unlimSite = siteHelpers.buildSiteGroups([
+    { id: 'u1', source_type: 'claude-api-key', source_ref: '1', name: 'Unlim', base_url: 'https://u.test/v1', site_origin: 'https://u.test', latest: { id: 3, success: true, unlimited: true, observed_at: '2026-12-03T08:00:00Z' } }
+  ], 'zh-CN', '未命名站点')[0];
+  assert.equal(siteHelpers.siteBalanceSummary(unlimSite).snapshot.unlimited, true);
+
+  const failOnlySite = siteHelpers.buildSiteGroups([
+    { id: 'f1', source_type: 'claude-api-key', source_ref: '1', name: 'Fail', base_url: 'https://f.test/v1', site_origin: 'https://f.test', latest: { id: 4, success: false, observed_at: '2026-12-03T08:00:00Z', error: 'err' } }
+  ], 'zh-CN', '未命名站点')[0];
+  assert.deepEqual(siteHelpers.siteBalanceSummary(failOnlySite), { snapshot: null, observedAt: '2026-12-03T08:00:00Z', hasSnapshots: true });
+
+  const noSnapSite = siteHelpers.buildSiteGroups([
+    { id: 'n1', source_type: 'claude-api-key', source_ref: '1', name: 'New', base_url: 'https://n.test/v1', site_origin: 'https://n.test', updated_at: '2026-12-03T12:00:00Z' }
+  ], 'zh-CN', '未命名站点')[0];
+  assert.deepEqual(siteHelpers.siteBalanceSummary(noSnapSite), { snapshot: null, observedAt: '', hasSnapshots: false });
+
+  // 2. Search matches site name, child name, domain; never resets current child
+  const pOther = { id: 'id-other', source_type: 'codex-api-key', source_ref: 'o', name: 'AlphaOnly', base_url: 'https://alpha.example/v1', site_origin: 'https://alpha.example', latest: null };
+  const allSites = siteHelpers.buildSiteGroups([pA, pB, pC, pOther], 'zh-CN', '未命名站点');
+  assert.deepEqual(siteHelpers.filterMonitorSites(allSites, '星驰API', 'zh-CN').map(s => s.key), ['origin:https://xc.test']);
+  assert.deepEqual(siteHelpers.filterMonitorSites(allSites, '星驰API-gpt', 'zh-CN').map(s => s.key), ['origin:https://xc.test']);
+  assert.deepEqual(siteHelpers.filterMonitorSites(allSites, 'xc.test', 'zh-CN').map(s => s.key), ['origin:https://xc.test']);
+  assert.deepEqual(siteHelpers.filterMonitorSites(allSites, 'alpha.example', 'zh-CN').map(s => s.key), ['origin:https://alpha.example']);
+
+  // 3. History request isolation & snapshot-change reload (no redundant fetch on same snapshot)
+  let state = { providers: [pA, pB, pC, pOther], active_batch: null };
+  let selectedProviderID = '';
+  let detailMode = 'history';
+  const historyFetches = [];
+  const gateA = deferred();
+  const gateB = deferred();
+  const historyResults = [];
+
+  const mon = siteHelpers.createSiteMonitorController({
+    getState: () => state,
+    getLanguage: () => 'zh-CN',
+    fallbackName: () => '未命名站点',
+    getSelectedProviderID: () => selectedProviderID,
+    setSelectedProviderID: id => { selectedProviderID = id; },
+    getDetailMode: () => detailMode,
+    setDetailMode: m => { detailMode = m; },
+    getSessionGen: () => 1,
+    bumpStateVersion: () => 1,
+    postRefresh: async () => ({}),
+    loadHistory: async (provider, isCurrent) => {
+      historyFetches.push(provider.id);
+      if (provider.id === 'id-a') {
+        await gateA.promise;
+        if (isCurrent()) historyResults.push('A-stale');
+      } else if (provider.id === 'id-b') {
+        await gateB.promise;
+        if (isCurrent()) historyResults.push('B-fresh');
+      }
+    },
+    onResetHistory: () => {},
+    onResetScroll: () => {},
+    onRender: () => {
+      // Simulates real renderMonitor() calling syncHistoryForCurrent() when in history mode
+      if (detailMode === 'history') mon.syncHistoryForCurrent();
+    },
+    onToast: () => {},
+    onSchedulePoll: () => {}
+  });
+
+  mon.ensureSelection();
+  assert.equal(selectedProviderID, 'id-a');
+  mon.syncHistoryForCurrent(); // starts history fetch for A
+  mon.selectMonitorProvider('id-b'); // switches to B -> must start history fetch for B EXACTLY ONCE
+  assert.deepEqual(historyFetches, ['id-a', 'id-b']);
+
+  gateB.resolve();
+  await flushMicrotasks();
+  gateA.resolve(); // late A arrives after B -> must NOT overwrite B
+  await flushMicrotasks();
+  assert.deepEqual(historyResults, ['B-fresh']);
+
+  // Polling with SAME snapshot id for B must NOT refetch history
+  mon.syncHistoryForCurrent();
+  assert.deepEqual(historyFetches, ['id-a', 'id-b']);
+
+  // Polling with NEW snapshot id for B reloads history once
+  pB.latest = { ...pB.latest, id: 99, remaining: 5 };
+  mon.syncHistoryForCurrent();
+  assert.deepEqual(historyFetches, ['id-a', 'id-b', 'id-b']);
+
+  // Switching site in history mode must also fetch target channel history EXACTLY ONCE
+  mon.selectMonitorSite('origin:https://alpha.example');
+  assert.deepEqual(historyFetches, ['id-a', 'id-b', 'id-b', 'id-other']);
+});
+
+test('site-monitor: site selection and refresh', async () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  const pA = { id: 'id-a', source_type: 'claude-api-key', source_ref: 'a', name: '星驰API-Claude', base_url: 'https://xc.test/v1', site_origin: 'https://xc.test', latest: null };
+  const pB = { id: 'id-b', source_type: 'codex-api-key', source_ref: 'b', name: '星驰API-gpt', base_url: 'https://xc.test/chat', site_origin: 'https://xc.test', latest: null };
+  const pC = { id: 'id-c', source_type: 'codex-api-key', source_ref: 'c', name: 'OtherSite', base_url: 'https://other.test/v1', site_origin: 'https://other.test', latest: null };
+
+  let state = { providers: [pA, pB, pC], active_batch: null };
+  let selectedProviderID = '';
+  let detailMode = 'current';
+  let stateVersion = 0;
+  let sessionGen = 1;
+  let toasts = [];
+  let postCalls = [];
+  let postGate = null;
+  let nextPostError = null;
+
+  const mon = siteHelpers.createSiteMonitorController({
+    getState: () => state,
+    getLanguage: () => 'zh-CN',
+    fallbackName: () => '未命名站点',
+    getSelectedProviderID: () => selectedProviderID,
+    setSelectedProviderID: id => { selectedProviderID = id; },
+    getDetailMode: () => detailMode,
+    setDetailMode: m => { detailMode = m; },
+    getSessionGen: () => sessionGen,
+    bumpStateVersion: () => ++stateVersion,
+    postRefresh: async ids => {
+      postCalls.push(ids);
+      if (postGate) await postGate.promise;
+      if (nextPostError) {
+        const err = nextPostError;
+        nextPostError = null;
+        throw err;
+      }
+      return { id: 'batch-1', status: 'running', total: ids.length, completed: 0, succeeded: 0, failed: 0 };
+    },
+    loadHistory: async () => {},
+    onResetHistory: () => {},
+    onResetScroll: () => {},
+    onRender: () => {},
+    onToast: msg => toasts.push(msg),
+    onSchedulePoll: () => {}
+  });
+
+  // Selection persistence across refresh, switch away & back, member removal, site removal, search miss
+  mon.ensureSelection();
+  assert.equal(mon.getSelectedSiteKey(), 'origin:https://xc.test');
+  assert.equal(selectedProviderID, 'id-a');
+
+  mon.selectMonitorProvider('id-b');
+  assert.equal(selectedProviderID, 'id-b');
+
+  // Switch away to OtherSite then back to xc -> restores id-b
+  mon.selectMonitorSite('origin:https://other.test');
+  assert.equal(selectedProviderID, 'id-c');
+  mon.selectMonitorSite('origin:https://xc.test');
+  assert.equal(selectedProviderID, 'id-b');
+
+  // Refresh site sends ONE POST with ONLY this site's IDs, blocks double click, bumps stateVersion before & after
+  postGate = deferred();
+  const verBefore = stateVersion;
+  const r1 = mon.refreshSite('origin:https://xc.test');
+  const r2 = mon.refreshSite('origin:https://xc.test'); // double click ignored while submitting
+  assert.equal(postCalls.length, 1);
+  assert.deepEqual(postCalls[0], ['id-a', 'id-b']);
+  assert.ok(stateVersion > verBefore, 'must bump state version on refresh start to block stale poll');
+  assert.equal(mon.isRefreshing(), true);
+  const verMid = stateVersion;
+  postGate.resolve();
+  await Promise.all([r1, r2]);
+  assert.ok(stateVersion > verMid, 'must bump state version on batch acceptance');
+  assert.equal(state.active_batch.id, 'batch-1');
+  assert.equal(toasts.length, 1);
+
+  // While active_batch is running, refreshSite is blocked
+  await mon.refreshSite('origin:https://other.test');
+  assert.equal(postCalls.length, 1);
+
+  // Clear active_batch; 409 unlocks & does NOT show refresh-started toast
+  state.active_batch = null;
+  postGate = null;
+  const err409 = new Error('Conflict');
+  err409.status = 409;
+  nextPostError = err409;
+  await assert.rejects(() => mon.refreshSite('origin:https://other.test'), err => err.status === 409);
+  assert.equal(mon.isRefreshing(), false, '409 must unlock refreshing flag');
+  assert.equal(toasts.length, 1, '409 must not show refresh-started toast');
+
+  // Missing/removed site does NOT send empty array (no accidental refresh-all)
+  const callsBeforeMissing = postCalls.length;
+  await mon.refreshSite('origin:https://gone.test');
+  assert.equal(postCalls.length, callsBeforeMissing);
+
+  // Search miss does not alter selectedSiteKey or selectedProviderID
+  assert.equal(siteHelpers.filterMonitorSites(mon.getSites(), 'no-such-site', 'zh-CN').length, 0);
+  assert.equal(mon.getSelectedSiteKey(), 'origin:https://xc.test');
+  assert.equal(selectedProviderID, 'id-b');
+
+  // Remove B from xc -> falls back to A; remove whole xc site -> falls back to first site (OtherSite / id-c)
+  state.providers = [pA, pC];
+  mon.ensureSelection();
+  assert.equal(mon.getSelectedSiteKey(), 'origin:https://xc.test');
+  assert.equal(selectedProviderID, 'id-a');
+
+  state.providers = [pC];
+  mon.ensureSelection();
+  assert.equal(mon.getSelectedSiteKey(), 'origin:https://other.test');
+  assert.equal(selectedProviderID, 'id-c');
+
+  // Stale POST /refresh rejecting with 401 after logout/re-login must be swallowed and NOT clobber new session
+  const staleRefreshGate = deferred();
+  postGate = staleRefreshGate;
+  const staleRefresh = mon.refreshSite('origin:https://other.test');
+  sessionGen++;
+  mon.resetSession();
+  state.active_batch = { id: 'new-session-batch', status: 'running' };
+  const err401 = new Error('Unauthorized');
+  err401.status = 401;
+  staleRefreshGate.reject(err401);
+  await assert.doesNotReject(() => staleRefresh, 'stale refreshSite 401 rejection must not bubble to runAction/handleActionError');
+  assert.equal(state.active_batch.id, 'new-session-batch');
+});
+
+test('site-cleanup: grouped selection and original payloads', () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  assert.equal(typeof siteHelpers.createSiteCleanupController, 'function', 'createSiteCleanupController must be exported');
+
+  const pA = { id: 'id-a', source_type: 'claude-api-key', source_ref: 'a', name: '星驰API-Claude', base_url: 'https://xc.test/v1', site_origin: 'https://xc.test' };
+  const pB = { id: 'id-b', source_type: 'codex-api-key', source_ref: 'b', name: '星驰API-gpt', base_url: 'https://xc.test/chat', site_origin: 'https://xc.test' };
+  const pC = { id: 'id-c', source_type: 'codex-api-key', source_ref: 'c', name: 'OtherSite', base_url: 'https://other.test/v1', site_origin: 'https://other.test' };
+
+  const escapeHTML = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
+  const t = (key, vars = {}) => {
+    const dict = {
+      'site.unnamed': '未命名站点',
+      'cleanup.noProviders': '暂无已监控的供应商',
+      'cleanup.allProviders': '全部供应商',
+      'config.channelCount': '{count} 条渠道'
+    };
+    let text = dict[key] ?? key;
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+    return text;
+  };
+
+  // 1. Auto loaded with cleanup_provider_ids: [] stays allSelected=true; manual starts empty
+  const ctrl = siteHelpers.createSiteCleanupController({ t, escapeHTML, getLanguage: () => 'zh-CN' });
+  const manual = ctrl.createZoneState([pA, pB, pC], new Set(), false);
+  const auto = ctrl.createZoneState([pA, pB, pC], new Set(), true);
+
+  // Verify HTML renders site checkboxes without value=siteKey and real channel checkboxes with provider.id
+  const manualHTML = ctrl.renderOptionsHTML([pA, pB, pC], 'cleanup-manual-provider', manual.selectedIDs, manual.allSelected);
+  assert.ok(manualHTML.includes('cleanup-manual-provider-site'));
+  assert.ok(manualHTML.includes('星驰API'));
+  assert.ok(manualHTML.includes('value="id-a"'));
+  assert.ok(!manualHTML.includes('value="origin:'));
+
+  // Manual: select xc site -> selects id-a & id-b; unselect id-b -> site becomes indeterminate; payload has ONLY id-a; auto unaffected
+  ctrl.toggleSite(manual, [pA, pB, pC], 'origin:https://xc.test', true);
+  assert.deepEqual(ctrl.selectedProviderIDs(manual, [pA, pB, pC]), ['id-a', 'id-b']);
+  assert.deepEqual(ctrl.siteCheckboxState(manual, [pA, pB, pC], 'origin:https://xc.test'), { checked: true, indeterminate: false });
+
+  ctrl.toggleProvider(manual, [pA, pB, pC], 'id-b', false);
+  assert.deepEqual(ctrl.siteCheckboxState(manual, [pA, pB, pC], 'origin:https://xc.test'), { checked: false, indeterminate: true });
+  assert.deepEqual(ctrl.selectedProviderIDs(manual, [pA, pB, pC]), ['id-a']);
+  assert.equal(auto.allSelected, true, 'manual changes must never affect auto zone');
+
+  // Manual: select all -> submits all real IDs [id-a, id-b, id-c]
+  ctrl.toggleAll(manual, [pA, pB, pC], true);
+  assert.deepEqual(ctrl.selectedProviderIDs(manual, [pA, pB, pC]).sort(), ['id-a', 'id-b', 'id-c']);
+
+  // Manual: clear all -> empty selection (blocks POST)
+  ctrl.toggleAll(manual, [pA, pB, pC], false);
+  assert.deepEqual(ctrl.selectedProviderIDs(manual, [pA, pB, pC]), []);
+
+  // Auto: allSelected=true submits [] sentinel; partial submits explicit real IDs; re-checking all submits []
+  assert.deepEqual(ctrl.autoCleanupProviderIDs(auto, [pA, pB, pC]), []);
+  ctrl.toggleProvider(auto, [pA, pB, pC], 'id-c', false);
+  assert.equal(auto.allSelected, false);
+  assert.deepEqual(ctrl.autoCleanupProviderIDs(auto, [pA, pB, pC]).sort(), ['id-a', 'id-b']);
+  ctrl.toggleProvider(auto, [pA, pB, pC], 'id-c', true);
+  assert.equal(auto.allSelected, true);
+  assert.deepEqual(ctrl.autoCleanupProviderIDs(auto, [pA, pB, pC]), []);
+
+  // Auto initialized with explicit list covering all current providers must NOT auto-convert to [] on initial render
+  const autoExplicitAll = ctrl.createZoneState([pA, pB, pC], new Set(['id-a', 'id-b', 'id-c']), false);
+  assert.equal(autoExplicitAll.allSelected, false);
+  assert.deepEqual(ctrl.autoCleanupProviderIDs(autoExplicitAll, [pA, pB, pC]).sort(), ['id-a', 'id-b', 'id-c']);
+});
+
+test('site-cleanup: names and membership preserve drafts', () => {
+  const siteHelpers = loadSiteGroupingHelpersFromHTML();
+  const escapeHTML = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
+  const t = (key, vars = {}) => {
+    const dict = { 'site.unnamed': '未命名站点', 'cleanup.noProviders': '空', 'cleanup.allProviders': '全部', 'config.channelCount': '{count} 条渠道' };
+    let text = dict[key] ?? key;
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+    return text;
+  };
+  const ctrl = siteHelpers.createSiteCleanupController({ t, escapeHTML, getLanguage: () => 'zh-CN' });
+
+  const pA = { id: 'id-a', source_type: 'claude-api-key', source_ref: 'a', name: 'Old-Claude', base_url: 'https://xc.test/v1', site_origin: 'https://xc.test' };
+  const pB = { id: 'id-b', source_type: 'codex-api-key', source_ref: 'b', name: 'Old-gpt', base_url: 'https://xc.test/chat', site_origin: 'https://xc.test' };
+  const pC = { id: 'id-c', source_type: 'codex-api-key', source_ref: 'c', name: 'Other', base_url: 'https://other.test/v1', site_origin: 'https://other.test' };
+
+  const sig1 = ctrl.membershipSignature([pA, pB, pC]);
+  // Renaming channels keeps signature identical (only labels update; drafts untouched)
+  const pARenamed = { ...pA, name: '星驰API-Claude' };
+  const pBRenamed = { ...pB, name: '星驰API-gpt' };
+  assert.equal(ctrl.membershipSignature([pARenamed, pBRenamed, pC]), sig1);
+
+  const labels = ctrl.siteAndProviderLabels([pARenamed, pBRenamed, pC]);
+  assert.equal(labels.siteNameByKey.get('origin:https://xc.test'), '星驰API');
+  assert.equal(labels.providerNameByID.get('id-a'), '星驰API-Claude');
+
+  // Removing pB changes signature; reconciling zones intersects selected IDs and preserves still-valid ones without cross-zone bleed
+  const manual = ctrl.createZoneState([pARenamed, pBRenamed, pC], new Set(['id-a', 'id-b']), false);
+  const autoAll = ctrl.createZoneState([pARenamed, pBRenamed, pC], new Set(), true);
+  const autoPartial = ctrl.createZoneState([pARenamed, pBRenamed, pC], new Set(['id-b', 'id-c']), false);
+
+  const nextProviders = [pARenamed, pC];
+  assert.notEqual(ctrl.membershipSignature(nextProviders), sig1);
+
+  const nextManual = ctrl.reconcileZoneState(manual, nextProviders);
+  assert.deepEqual(ctrl.selectedProviderIDs(nextManual, nextProviders), ['id-a'], 'must drop removed id-b and keep id-a');
+
+  const nextAutoAll = ctrl.reconcileZoneState(autoAll, nextProviders);
+  assert.equal(nextAutoAll.allSelected, true, 'all-selected zone stays allSelected across membership change');
+  assert.deepEqual(ctrl.autoCleanupProviderIDs(nextAutoAll, nextProviders), []);
+
+  const nextAutoPartial = ctrl.reconcileZoneState(autoPartial, nextProviders);
+  assert.equal(nextAutoPartial.allSelected, false);
+  assert.deepEqual(ctrl.autoCleanupProviderIDs(nextAutoPartial, nextProviders), ['id-c'], 'must drop removed id-b and keep id-c');
+});

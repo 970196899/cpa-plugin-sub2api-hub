@@ -165,6 +165,7 @@ type ProviderView struct {
 	SourceRef       string           `json:"source_ref"`
 	Name            string           `json:"name"`
 	BaseURL         string           `json:"base_url"`
+	SiteOrigin      string           `json:"site_origin"`
 	KeyHint         string           `json:"key_hint"`
 	ProxyConfigured bool             `json:"proxy_configured"`
 	ProxyHint       string           `json:"proxy_hint,omitempty"`

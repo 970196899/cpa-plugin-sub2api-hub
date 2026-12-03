@@ -708,12 +708,17 @@ func (s *store) providerViews(ctx context.Context) ([]ProviderView, error) {
 		if errLatest != nil {
 			return nil, errLatest
 		}
+		siteOrigin, errOrigin := normalizeSiteOrigin(item.BaseURL)
+		if errOrigin != nil {
+			siteOrigin = ""
+		}
 		views = append(views, ProviderView{
 			ID:              item.ID,
 			SourceType:      item.SourceType,
 			SourceRef:       item.SourceRef,
 			Name:            item.Name,
 			BaseURL:         item.BaseURL,
+			SiteOrigin:      siteOrigin,
 			KeyHint:         keyHint(item.APIKey),
 			ProxyConfigured: item.ProxyURL != "",
 			ProxyHint:       proxyHint(item.ProxyURL),

@@ -52,21 +52,21 @@
     .section-head,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px}.section-head{margin-bottom:12px}.toolbar{margin:0 0 12px}.muted{color:var(--muted)}.small{font-size:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
     .settings-grid{display:grid;grid-template-columns:minmax(240px,1.7fr) minmax(105px,.55fr) minmax(105px,.55fr) minmax(130px,.65fr) minmax(110px,.55fr) auto;gap:12px;align-items:end}.query-settings{margin-top:18px;padding:15px 16px 14px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--info) 4%,var(--surface));box-shadow:0 1px 0 #ffffff08 inset}.query-settings h3{margin:0 0 12px;font-size:14px}.query-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.query-group{min-width:0;margin:0;padding:10px 13px 13px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.query-group legend{padding:0 6px;color:var(--text-secondary);font-size:12px;font-weight:700}.query-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.query-grid>div{min-width:0}.query-grid label{color:var(--text-secondary);font-size:12px}.query-hint{margin:11px 0 0;padding-left:1px}.proxy-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.toggle-row{height:40px;display:flex;align-items:center;gap:8px}.toggle-row label{margin:0;font-weight:500}.settings-actions{display:flex;gap:8px;align-items:end}
     .monitor-toolbar{min-height:50px;margin-bottom:14px}.monitor-heading h2{font-size:20px}.monitor-heading .small{display:block;margin-top:3px}.monitor-actions{display:flex;align-items:center;gap:14px}.statusline{display:flex;align-items:center;gap:8px;color:var(--muted);min-height:38px}.monitor-actions .statusline{padding-right:14px;border-right:1px solid var(--line)}.dot{width:7px;height:7px;border-radius:50%;background:var(--text-tertiary)}.dot.running{background:var(--info);box-shadow:0 0 0 4px color-mix(in srgb,var(--info) 16%,transparent)}.dot.ok{background:var(--success)}.dot.error{background:var(--danger)}
-    .monitor-workspace{display:grid;grid-template-columns:minmax(260px,292px) minmax(0,1fr);gap:20px;min-height:0;height:auto;background:transparent;border:0;border-radius:0;overflow:visible;box-shadow:none}.provider-rail{position:sticky;top:16px;align-self:start;min-width:0;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card);box-shadow:var(--monitor-shadow)}.provider-rail-head{height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-card);color:var(--text-secondary);font-size:12px;font-weight:650}.provider-rail-count{font-variant-numeric:tabular-nums}.provider-rail-search{padding:9px 10px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-head)}.provider-filter{height:34px!important;min-height:34px!important;border-radius:6px!important;background:var(--monitor-card)!important;font-size:12px}.provider-filter::-webkit-search-cancel-button{opacity:.55}.provider-rail-list{min-height:0;flex:1;overflow:auto;scrollbar-color:var(--border-primary) transparent;scrollbar-width:thin}.provider-rail-empty{padding:30px 14px;color:var(--muted);font-size:12px;text-align:center}.provider-rail-item{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 38px;border-bottom:1px solid var(--monitor-border);background:transparent;transition:background-color .16s}.provider-rail-item:last-child{border-bottom:0}.provider-rail-item:hover{background:var(--monitor-head-hover)}.provider-rail-item.selected{background:color-mix(in srgb,var(--primary-color) 9%,var(--monitor-card))}.provider-rail-item.selected::before{content:"";position:absolute;inset:0 auto 0 0;width:2px;background:var(--primary-color)}.provider-rail-select{min-width:0;min-height:78px!important;padding:11px 6px 11px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;color:var(--text)!important;text-align:left}.provider-rail-select:hover{border:0!important;background:transparent!important;color:var(--text)!important}.provider-rail-select:focus-visible{outline:2px solid var(--info);outline-offset:-3px}.provider-rail-primary{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:9px}.provider-rail-name{overflow:hidden;font-weight:650;text-overflow:ellipsis;white-space:nowrap}.provider-rail-balance{max-width:96px;overflow:hidden;font:650 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;text-overflow:ellipsis;white-space:nowrap}.provider-rail-url{display:block;margin-top:3px;overflow:hidden;color:var(--muted)!important;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;text-overflow:ellipsis;white-space:nowrap}.provider-rail-updated{display:block;margin-top:5px;color:var(--text-tertiary)!important;font-size:11px;white-space:nowrap}.provider-rail-refresh{align-self:center;width:28px;height:28px;min-height:28px!important;margin:0 8px 0 0!important;padding:0!important;border:0!important;border-radius:6px!important;background:transparent!important;color:var(--muted)!important;font-size:0!important}.provider-rail-refresh::before{content:"↻";font:500 17px/1 sans-serif}.provider-rail-refresh:hover{border:0!important;background:color-mix(in srgb,var(--primary-color) 10%,transparent)!important;color:var(--primary-color)!important}.provider-mobile-select{display:none}.provider-detail{min-width:0;overflow:hidden;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card);box-shadow:var(--monitor-shadow)}.provider-detail-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,250px);gap:30px;align-items:center;padding:24px 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section-accent)}.provider-detail-title{margin:0;font-size:22px;line-height:1.2;font-weight:700;overflow-wrap:anywhere}.provider-detail-subtitle{display:flex;gap:8px 12px;flex-wrap:wrap;margin-top:7px;color:var(--muted);font-size:12px}.provider-detail-meta{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:13px;color:var(--text-secondary);font-size:12px}.provider-detail-balance{min-width:0;padding-left:26px;border-left:1px solid var(--monitor-border-strong);text-align:right}.provider-detail-balance-label{display:block;margin-bottom:4px;color:var(--muted)!important;font-size:11px}.provider-detail-balance .balance{display:block;overflow-wrap:anywhere;font:700 28px/1.15 ui-monospace,SFMono-Regular,Consolas,monospace}.provider-detail-balance .balance.error{font-size:14px;line-height:1.45}.provider-detail-status-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px}.provider-detail-updated{color:var(--muted)!important;font-size:11px}.detail-view-tabs{display:flex;gap:24px;padding:0 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section)}.detail-view-tab{height:44px;min-height:44px!important;padding:0 1px!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;background:transparent!important;color:var(--muted)!important;font-weight:650}.detail-view-tab:hover{border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important}.detail-view-tab[aria-selected=true]{border-bottom-color:var(--primary-color)!important;background:transparent!important;color:var(--text)!important}.detail-view-tab:focus-visible{outline:2px solid var(--info);outline-offset:2px}.provider-detail-content{min-width:0;overflow:visible;background:var(--monitor-card)}.provider-retry{padding:10px 22px;border-bottom:1px solid var(--monitor-border-strong);background:color-mix(in srgb,var(--info) 6%,var(--monitor-card));color:var(--text-secondary);font-size:12px}.base-url{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}.balance{font-variant-numeric:tabular-nums;font-weight:700}.balance.ok{color:var(--success)!important}.balance.error{color:var(--danger)!important}.balance.unknown{color:var(--muted)!important}
+    .monitor-workspace{display:grid;grid-template-columns:minmax(260px,292px) minmax(0,1fr);gap:20px;min-height:0;height:auto;background:transparent;border:0;border-radius:0;overflow:visible;box-shadow:none}.provider-rail{position:sticky;top:16px;align-self:start;min-width:0;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card);box-shadow:var(--monitor-shadow)}.provider-rail-head{height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-card);color:var(--text-secondary);font-size:12px;font-weight:650}.provider-rail-count{font-variant-numeric:tabular-nums}.provider-rail-search{padding:9px 10px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-head)}.provider-filter{height:34px!important;min-height:34px!important;border-radius:6px!important;background:var(--monitor-card)!important;font-size:12px}.provider-filter::-webkit-search-cancel-button{opacity:.55}.provider-rail-list{min-height:0;flex:1;overflow:auto;scrollbar-color:var(--border-primary) transparent;scrollbar-width:thin}.provider-rail-empty{padding:30px 14px;color:var(--muted);font-size:12px;text-align:center}.provider-rail-item{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 38px;border-bottom:1px solid var(--monitor-border);background:transparent;transition:background-color .16s}.provider-rail-item:last-child{border-bottom:0}.provider-rail-item:hover{background:var(--monitor-head-hover)}.provider-rail-item.selected{background:color-mix(in srgb,var(--primary-color) 9%,var(--monitor-card))}.provider-rail-item.selected::before{content:"";position:absolute;inset:0 auto 0 0;width:2px;background:var(--primary-color)}.provider-rail-select{min-width:0;min-height:78px!important;padding:11px 6px 11px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;color:var(--text)!important;text-align:left}.provider-rail-select:hover{border:0!important;background:transparent!important;color:var(--text)!important}.provider-rail-select:focus-visible{outline:2px solid var(--info);outline-offset:-3px}.provider-rail-primary{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:9px}.provider-rail-name{overflow:hidden;font-weight:650;text-overflow:ellipsis;white-space:nowrap}.provider-rail-balance{max-width:96px;overflow:hidden;font:650 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;text-overflow:ellipsis;white-space:nowrap}.provider-rail-url{display:block;margin-top:3px;overflow:hidden;color:var(--muted)!important;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;text-overflow:ellipsis;white-space:nowrap}.provider-rail-updated{display:block;margin-top:5px;color:var(--text-tertiary)!important;font-size:11px;white-space:nowrap}.provider-rail-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:3px}.provider-rail-meta .provider-rail-url{margin-top:0;min-width:0;flex:1}.provider-rail-channels{flex:none;color:var(--text-secondary)!important;font-size:11px;font-variant-numeric:tabular-nums}.site-channel-tabs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-head)}.site-channel-tab{display:inline-flex;align-items:center;gap:8px;min-height:34px!important;padding:5px 11px!important;border:1px solid var(--monitor-border-strong)!important;border-radius:6px!important;background:var(--monitor-card)!important;color:var(--text-secondary)!important;font-size:12px;font-weight:600;text-align:left}.site-channel-tab:hover{border-color:var(--primary-color)!important;color:var(--text)!important}.site-channel-tab[aria-selected=true]{border-color:var(--primary-color)!important;background:color-mix(in srgb,var(--primary-color) 11%,var(--monitor-card))!important;color:var(--text)!important}.site-channel-tab-meta{display:inline-flex;align-items:center;gap:6px;font:500 11px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted)}.site-channel-tab-rate{padding:1px 5px;border:1px solid var(--monitor-border);border-radius:4px;background:var(--monitor-section);color:var(--text-secondary)}.provider-rail-refresh{align-self:center;width:28px;height:28px;min-height:28px!important;margin:0 8px 0 0!important;padding:0!important;border:0!important;border-radius:6px!important;background:transparent!important;color:var(--muted)!important;font-size:0!important}.provider-rail-refresh::before{content:"↻";font:500 17px/1 sans-serif}.provider-rail-refresh:hover{border:0!important;background:color-mix(in srgb,var(--primary-color) 10%,transparent)!important;color:var(--primary-color)!important}.provider-mobile-select{display:none}.provider-detail{min-width:0;overflow:hidden;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card);box-shadow:var(--monitor-shadow)}.provider-detail-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,250px);gap:30px;align-items:center;padding:24px 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section-accent)}.provider-detail-title{margin:0;font-size:22px;line-height:1.2;font-weight:700;overflow-wrap:anywhere}.provider-detail-subtitle{display:flex;gap:8px 12px;flex-wrap:wrap;margin-top:7px;color:var(--muted);font-size:12px}.provider-detail-meta{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:13px;color:var(--text-secondary);font-size:12px}.provider-detail-balance{min-width:0;padding-left:26px;border-left:1px solid var(--monitor-border-strong);text-align:right}.provider-detail-balance-label{display:block;margin-bottom:4px;color:var(--muted)!important;font-size:11px}.provider-detail-balance .balance{display:block;overflow-wrap:anywhere;font:700 28px/1.15 ui-monospace,SFMono-Regular,Consolas,monospace}.provider-detail-balance .balance.error{font-size:14px;line-height:1.45}.provider-detail-status-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px}.provider-detail-updated{color:var(--muted)!important;font-size:11px}.detail-view-tabs{display:flex;gap:24px;padding:0 26px;border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section)}.detail-view-tab{height:44px;min-height:44px!important;padding:0 1px!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;background:transparent!important;color:var(--muted)!important;font-weight:650}.detail-view-tab:hover{border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important}.detail-view-tab[aria-selected=true]{border-bottom-color:var(--primary-color)!important;background:transparent!important;color:var(--text)!important}.detail-view-tab:focus-visible{outline:2px solid var(--info);outline-offset:2px}.provider-detail-content{min-width:0;overflow:visible;background:var(--monitor-card)}.provider-retry{padding:10px 22px;border-bottom:1px solid var(--monitor-border-strong);background:color-mix(in srgb,var(--info) 6%,var(--monitor-card));color:var(--text-secondary);font-size:12px}.base-url{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}.balance{font-variant-numeric:tabular-nums;font-weight:700}.balance.ok{color:var(--success)!important}.balance.error{color:var(--danger)!important}.balance.unknown{color:var(--muted)!important}
     .monitor-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--monitor-border-strong);background:var(--monitor-section-accent)}.summary-cell{min-width:0;padding:15px 18px;border-right:1px solid var(--monitor-border);border-bottom:1px solid var(--monitor-border);background:transparent}.summary-cell:nth-child(4n){border-right:0}.summary-cell:nth-last-child(-n+4){border-bottom:0}.summary-label{display:block;color:var(--muted)!important;font-size:11px;margin-bottom:4px}.summary-value{display:block;overflow-wrap:anywhere;font:500 13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}.detail-section{margin:0;padding:19px 24px 21px;border-top:1px solid var(--monitor-border-strong);border-bottom:0;background:var(--monitor-card)}.monitor-summary+.detail-section{border-top:0}.detail-section>h4{display:flex;align-items:center;justify-content:space-between;margin:-19px -24px 16px;padding:13px 24px 11px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section);font-size:13px}.detail-query-meta{display:flex;flex-wrap:wrap;gap:7px;margin:-1px 0 12px}.detail-query-item{display:inline-flex;align-items:center;gap:5px;min-height:25px;padding:2px 8px;border:1px solid var(--monitor-border);border-radius:4px;background:var(--monitor-head);font-size:11px}.detail-query-label{color:var(--muted)!important}.detail-query-value{color:var(--text)!important;font-weight:650;font-variant-numeric:tabular-nums}.definition-grid{display:flex;flex-wrap:wrap;gap:1px;border:1px solid var(--monitor-border-strong);border-radius:6px;overflow:hidden;background:var(--monitor-border)}.definition-item{min-width:min(180px,100%);flex:1 1 180px;padding:13px 14px;background:var(--monitor-card)}.definition-label{display:block;color:var(--muted)!important;font-size:11px;margin-bottom:3px}.definition-value{display:block;overflow-wrap:anywhere;font:500 13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}.billing-section .definition-value{font-size:14px;font-weight:650}
     .table-wrap{overflow:auto;background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:6px}table{width:100%;border-collapse:collapse;min-width:760px}th,td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--monitor-border);vertical-align:middle}th{height:38px;border-bottom-color:var(--monitor-border-strong);background:var(--monitor-head);color:var(--text-secondary);font-size:12px;font-weight:650;position:sticky;top:0;z-index:1}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--monitor-head-hover)}
     .detail-section .table-wrap{box-shadow:none}.dynamic-table{font-size:12px}.dynamic-table th,.dynamic-table td{white-space:nowrap}.dynamic-table td{font-variant-numeric:tabular-nums}.dynamic-table td.long-value{white-space:normal;min-width:180px;overflow-wrap:anywhere}.key-hint{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text-secondary)}
     .status-pill{display:inline-flex;align-items:center;min-height:22px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)!important;font-size:11px}.status-pill.ok{color:var(--success)!important;border-color:color-mix(in srgb,var(--success) 38%,var(--line))}.status-pill.error{color:var(--danger)!important;border-color:color-mix(in srgb,var(--danger) 38%,var(--line))}
     .error-panel{padding:12px;border-left:3px solid var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--surface));color:var(--danger)}.raw-json{max-height:300px;overflow:auto;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg-tertiary);color:var(--text-secondary);font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-    .config-table{min-width:1040px}.select-cell{width:62px;text-align:center}.select-cell input{vertical-align:middle}.provider-name{font-weight:650;max-width:230px;overflow-wrap:anywhere}.type-tag{display:block;margin-top:3px;color:var(--muted);font-size:11px}.proxy-cell{min-width:250px}.proxy-input-row{display:grid;grid-template-columns:minmax(150px,1fr) auto auto;gap:6px}.proxy-input-row input{height:32px;font-size:12px}.monitor-state{white-space:nowrap}.time{white-space:nowrap;color:var(--muted);font-size:12px}
+    .config-table{min-width:1040px}.select-cell{width:62px;text-align:center}.select-cell input{vertical-align:middle}.provider-name{font-weight:650;max-width:230px;overflow-wrap:anywhere}.site-row-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.site-expand{min-height:24px!important;padding:2px 8px!important;font-size:11px}.site-count-tag{display:inline-flex;align-items:center;min-height:20px;padding:0 7px;border:1px solid var(--monitor-border);border-radius:999px;background:var(--monitor-section);color:var(--text-secondary);font-size:11px;font-variant-numeric:tabular-nums}.site-child-row{background:color-mix(in srgb,var(--monitor-section) 65%,var(--monitor-card))}.site-child-row:hover{background:var(--monitor-head-hover)}.site-child-indent{padding-left:24px!important}.site-child-error{margin-top:4px;color:var(--danger);font-size:11px;overflow-wrap:anywhere}.site-proxy-hint{margin-top:4px;color:var(--muted);font-size:11px;line-height:1.35}.site-status-cell{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.type-tag{display:block;margin-top:3px;color:var(--muted);font-size:11px}.proxy-cell{min-width:250px}.proxy-input-row{display:grid;grid-template-columns:minmax(150px,1fr) auto auto;gap:6px}.proxy-input-row input{height:32px;font-size:12px}.monitor-state{white-space:nowrap}.time{white-space:nowrap;color:var(--muted);font-size:12px}
     .empty{padding:42px 18px;text-align:center;color:var(--muted);background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:6px}.history-panel{padding:20px 24px 24px;background:var(--monitor-card)}.history-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:-20px -24px 16px;padding:14px 24px 12px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section)}.history-panel-head h3{margin:0 0 3px}.history-panel .table-wrap{max-height:350px}.history-row.selected{background:color-mix(in srgb,var(--info) 7%,var(--monitor-card))}.history-detail{margin-top:16px;background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:6px;overflow:hidden}.history-detail>.section-head{padding:13px 16px;margin:0;border-bottom:1px solid var(--monitor-border)}.history-message{padding:52px 18px;text-align:center;color:var(--muted)}.history-retry{margin-top:12px}
-    .cleanup-panel{padding:22px 24px 26px;background:var(--monitor-card)}.cleanup-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:-22px -24px 20px;padding:16px 24px 14px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section)}.cleanup-panel-head h3{margin:0 0 4px}.cleanup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.cleanup-block{min-width:0;padding:16px;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-section-raised)}.cleanup-block h4{margin:0 0 13px;color:var(--text);font-size:13px}.cleanup-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cleanup-field label{color:var(--text-secondary);font-size:12px}.cleanup-provider-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:190px;overflow:auto;margin-top:10px;padding-right:4px}.cleanup-provider-option{display:flex;align-items:center;gap:8px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-provider-option span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cleanup-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px}.cleanup-note{margin:12px 0 0;color:var(--muted);font-size:12px}.cleanup-empty{padding:18px 0;color:var(--muted);font-size:12px}
+    .cleanup-panel{padding:22px 24px 26px;background:var(--monitor-card)}.cleanup-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin:-22px -24px 20px;padding:16px 24px 14px;border-bottom:1px solid var(--monitor-border);background:var(--monitor-section)}.cleanup-panel-head h3{margin:0 0 4px}.cleanup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.cleanup-block{min-width:0;padding:16px;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-section-raised)}.cleanup-block h4{margin:0 0 13px;color:var(--text);font-size:13px}.cleanup-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cleanup-field label{color:var(--text-secondary);font-size:12px}.cleanup-provider-list{display:flex;flex-direction:column;gap:8px;max-height:220px;overflow:auto;margin-top:10px;padding-right:4px}.cleanup-site-group{border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);padding:8px 9px}.cleanup-site-head{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:12px;font-weight:650;cursor:pointer}.cleanup-site-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}.cleanup-site-count{color:var(--muted);font-size:11px;font-weight:500;flex:none}.cleanup-site-channels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding-left:20px}.cleanup-provider-option{display:flex;align-items:center;gap:8px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-site-channels .cleanup-provider-option{padding:6px 8px;background:var(--monitor-section)}.cleanup-provider-option span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cleanup-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px}.cleanup-note{margin:12px 0 0;color:var(--muted);font-size:12px}.cleanup-empty{padding:18px 0;color:var(--muted);font-size:12px}
     .provider-rail-item.selected{background:color-mix(in srgb,var(--primary-color) 7%,var(--monitor-card))}.provider-rail-refresh:hover{background:color-mix(in srgb,var(--primary-color) 8%,transparent)!important}.provider-retry{background:color-mix(in srgb,var(--info) 5%,var(--monitor-card))}.history-row.selected{background:color-mix(in srgb,var(--info) 5%,var(--monitor-card))}
     .footer{margin-top:18px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.toast{position:fixed;right:18px;bottom:18px;z-index:10;max-width:min(420px,calc(100vw - 36px));background:var(--floating-surface);color:var(--text-primary);border:1px solid var(--border-color);border-radius:8px;padding:11px 14px;box-shadow:var(--floating-shadow)}.toast.error{border-color:var(--error-color);color:var(--error-color)}
     ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--border-primary);border:2px solid transparent;border-radius:9999px;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:var(--border-hover);background-clip:padding-box}::-webkit-scrollbar-button{display:none}
     @media(max-width:1100px){.login-shell{grid-template-columns:1fr}.login-intro{min-height:0;padding:34px 38px}.login-intro h1{max-width:14ch}.login-note{margin-top:22px}.login-panel{padding:34px 38px}.settings-grid{grid-template-columns:2fr 1fr 1fr}.settings-grid .auto-field,.settings-grid .settings-actions{grid-column:auto}.monitor-workspace{grid-template-columns:minmax(240px,270px) minmax(0,1fr);gap:14px}}
     @media(max-width:900px){.monitor-workspace{display:block;min-height:0;height:auto;max-height:none}.provider-rail{display:none}.provider-mobile-select{display:block;margin-bottom:12px;padding:14px 16px;border:1px solid var(--monitor-border-strong);border-radius:8px;background:var(--monitor-card)}.provider-mobile-select label{font-size:12px}.provider-mobile-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.provider-detail{display:block;overflow:hidden}.provider-detail-content{overflow:visible}.provider-detail-head{padding:20px}.detail-view-tabs{padding:0 20px}.history-panel,.cleanup-panel{padding:20px}.history-panel-head,.cleanup-panel-head{margin:-20px -20px 16px;padding:14px 20px 12px}}
-    @media(max-width:720px){.topbar{padding:0 14px}.brand{font-size:16px}.top-actions{gap:4px}.top-actions .version{display:none}main{padding:16px 14px 32px}.band{margin:0 0 18px;padding:14px;border-radius:8px}.tabs{display:flex;width:100%;gap:20px;margin-bottom:20px}.tab-button{min-width:0;flex:1}.toolbar,.section-head{align-items:flex-start;flex-direction:column}.monitor-toolbar{gap:12px}.monitor-actions{width:100%;justify-content:space-between}.monitor-actions .statusline{min-width:0;padding-right:10px}.settings-grid{grid-template-columns:1fr 1fr}.settings-grid>div:first-child,.settings-grid .auto-field,.settings-grid .settings-actions{grid-column:1/-1}.query-settings{padding:13px}.query-groups,.query-grid,.cleanup-grid,.cleanup-fields,.cleanup-provider-list{grid-template-columns:1fr}.settings-actions .btn{flex:1}.provider-detail-head{grid-template-columns:1fr;gap:18px}.provider-detail-balance{padding:16px 0 0;border-top:1px solid var(--monitor-border-strong);border-left:0;text-align:left}.provider-detail-status-row{justify-content:flex-start}.provider-detail-meta{display:grid;gap:5px}.detail-view-tabs{gap:20px}.monitor-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-cell:nth-child(4n){border-right:1px solid var(--monitor-border)}.summary-cell:nth-child(2n){border-right:0}.summary-cell:nth-last-child(-n+4){border-bottom:1px solid var(--monitor-border)}.summary-cell:nth-last-child(-n+2){border-bottom:0}.detail-section{padding:16px}.detail-section>h4{margin:-16px -16px 14px;padding:12px 16px 10px}.definition-item{min-width:100%;flex-basis:100%}.proxy-wrap{grid-template-columns:1fr}.proxy-wrap .btn{width:100%}.login{padding:18px}.login-intro{padding:30px 26px 24px}.login-intro h1{font-size:42px}.login-panel{padding:28px 26px}.login-shell{border-radius:8px}}
+    @media(max-width:720px){.topbar{padding:0 14px}.brand{font-size:16px}.top-actions{gap:4px}.top-actions .version{display:none}main{padding:16px 14px 32px}.band{margin:0 0 18px;padding:14px;border-radius:8px}.tabs{display:flex;width:100%;gap:20px;margin-bottom:20px}.tab-button{min-width:0;flex:1}.toolbar,.section-head{align-items:flex-start;flex-direction:column}.monitor-toolbar{gap:12px}.monitor-actions{width:100%;justify-content:space-between}.monitor-actions .statusline{min-width:0;padding-right:10px}.settings-grid{grid-template-columns:1fr 1fr}.settings-grid>div:first-child,.settings-grid .auto-field,.settings-grid .settings-actions{grid-column:1/-1}.query-settings{padding:13px}.query-groups,.query-grid,.cleanup-grid,.cleanup-fields,.cleanup-provider-list,.cleanup-site-channels{grid-template-columns:1fr}.settings-actions .btn{flex:1}.provider-detail-head{grid-template-columns:1fr;gap:18px}.provider-detail-balance{padding:16px 0 0;border-top:1px solid var(--monitor-border-strong);border-left:0;text-align:left}.provider-detail-status-row{justify-content:flex-start}.provider-detail-meta{display:grid;gap:5px}.detail-view-tabs{gap:20px}.monitor-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-cell:nth-child(4n){border-right:1px solid var(--monitor-border)}.summary-cell:nth-child(2n){border-right:0}.summary-cell:nth-last-child(-n+4){border-bottom:1px solid var(--monitor-border)}.summary-cell:nth-last-child(-n+2){border-bottom:0}.detail-section{padding:16px}.detail-section>h4{margin:-16px -16px 14px;padding:12px 16px 10px}.definition-item{min-width:100%;flex-basis:100%}.proxy-wrap{grid-template-columns:1fr}.proxy-wrap .btn{width:100%}.login{padding:18px}.login-intro{padding:30px 26px 24px}.login-intro h1{font-size:42px}.login-panel{padding:28px 26px}.login-shell{border-radius:8px}}
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
     .detail-view-tabs>.detail-view-tab:hover:not(:disabled),.detail-view-tabs>.detail-view-tab:active:not(:disabled){border-color:transparent!important;border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab[aria-selected=true],.detail-view-tabs>.detail-view-tab[aria-selected=true]:hover:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:active:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:focus-visible{border-color:transparent!important;border-bottom-color:var(--tab-active-border)!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab:focus-visible{outline:2px solid var(--info)!important;outline-offset:2px}
     .cleanup-provider-group{margin:14px 0}.cleanup-provider-heading{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-provider-group>.cleanup-provider-option{margin-bottom:10px}.cleanup-mode-group{min-width:0;margin:14px 0;padding:0;border:0}.cleanup-mode-group legend{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.cleanup-mode-option{display:flex;align-items:center;gap:7px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-mode-option:has(input:checked){border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 7%,var(--monitor-card))}
@@ -144,7 +144,7 @@
         </div>
         <div id="monitorWorkspace" class="monitor-workspace">
           <aside class="provider-rail" aria-label="供应商选择" data-i18n-aria="monitor.providerList">
-            <div class="provider-rail-head"><span data-i18n="monitor.providers">供应商</span><span id="providerRailCount" class="provider-rail-count" aria-live="polite"></span></div>
+            <div class="provider-rail-head"><span data-i18n="monitor.sites">中转站点</span><span id="providerRailCount" class="provider-rail-count" aria-live="polite"></span></div>
             <div class="provider-rail-search"><label class="sr-only" for="providerFilter" data-i18n="monitor.filterProviders">筛选供应商</label><input id="providerFilter" class="provider-filter" type="search" autocomplete="off" spellcheck="false" placeholder="筛选供应商" data-i18n-placeholder="monitor.filterProviders"></div>
             <div id="providerRailList" class="provider-rail-list"></div>
           </aside>
@@ -200,7 +200,7 @@
         </div>
         <div class="table-wrap">
           <table class="config-table">
-            <thead><tr><th class="select-cell" data-i18n="table.monitor">监控</th><th data-i18n="table.provider">供应商</th><th data-i18n="table.baseURL">Base URL</th><th data-i18n="table.key">Key</th><th data-i18n="table.dedicatedProxy">专属代理</th><th data-i18n="table.status">状态</th></tr></thead>
+            <thead><tr><th class="select-cell" data-i18n="table.monitor">监控</th><th data-i18n="table.site">中转站点</th><th data-i18n="table.siteDomain">站点域名</th><th data-i18n="table.dedicatedProxy">专属代理</th><th data-i18n="table.status">状态</th></tr></thead>
             <tbody id="configRows"></tbody>
           </table>
           <div id="configEmpty" class="empty hidden" data-i18n="config.empty">未读取到同时包含 Base URL 和 API Key 的静态供应商</div>
@@ -298,6 +298,9 @@
       "config.title": "供应商配置",
       "monitor.refreshAll": "刷新全部",
       "monitor.providers": "供应商",
+      "monitor.sites": "中转站点",
+      "monitor.representativeBalance": "站点代表余额",
+      "monitor.channelsTabLabel": "子渠道列表",
       "monitor.providerList": "供应商选择",
       "monitor.selectProvider": "选择供应商",
       "monitor.filterProviders": "筛选供应商",
@@ -398,6 +401,8 @@
       "billing.error.http": "计费倍率接口返回 HTTP {status}",
       "config.reload": "重新读取 CPA",
       "table.monitor": "监控",
+      "table.site": "中转站点",
+      "table.siteDomain": "站点域名",
       "table.provider": "供应商",
       "table.baseURL": "Base URL",
       "table.key": "Key",
@@ -453,6 +458,8 @@
       "message.loggedOut": "已退出并清除当前浏览器记住的 Key",
       "source.summary": "读取 {count} 项",
       "source.failed": "，{count} 类接口不可用",
+      "source.originsFailed": "；站点归并数据未能读取，请重新读取 CPA",
+      "site.unnamed": "未命名站点",
       "provider.defaultOpenAI": "OpenAI 兼容 {index}",
       "provider.defaultName": "{source} {index}",
       "footer.dataDir": "持久化目录：{path}",
@@ -464,9 +471,17 @@
       "config.saveProxy": "保存代理",
       "config.clearDedicatedProxy": "清除专属代理",
       "config.monitored": "已纳入监控",
+      "config.partialMonitored": "部分监控 ({selected}/{total})",
       "config.unmonitored": "未监控",
+      "config.channelCount": "{count} 条渠道",
+      "config.expand": "展开",
+      "config.collapse": "收起",
+      "config.unselectAll": "取消全部",
+      "config.proxyNoAutoInherit": "新增渠道不会自动继承；保存代理后统一应用到当前已勾选渠道",
+      "config.savedBaseURLInUse": "当前沿用已存地址：{url}",
       "config.dedicatedProxy": "专属代理 {hint}",
       "monitor.summary": "{count} 个供应商已纳入监控",
+      "monitor.siteSummary": "{sites} 个站点 · {providers} 条渠道已纳入监控",
       "monitor.updated": "更新：{time}",
       "monitor.neverRefreshed": "尚未刷新",
       "monitor.noData": "暂无探测数据",
@@ -495,6 +510,7 @@
       "mode.unrestricted": "订阅或钱包",
       "mode.legacy": "兼容响应",
       "balance.notRefreshed": "未刷新",
+      "balance.noValidBalance": "暂无有效余额",
       "balance.ruleBased": "额度由限速或订阅规则决定",
       "batch.refreshing": "刷新中 {completed}/{total}，成功 {succeeded}，失败 {failed}，重试 {retries} 次",
       "batch.retrying": "第 {retry}/{max} 次重试",
@@ -502,8 +518,12 @@
       "message.settingsSaved": "刷新设置已保存",
       "message.globalProxyCleared": "全局代理已清除",
       "confirm.removeProvider": "移出“{name}”将删除该供应商的已保存探测历史，确定继续？",
+      "confirm.removeSite": "取消监控“{name}”下已勾选的 {count} 条渠道？这将同时删除对应的历史记录。",
+      "confirm.removeCheckinSuffix": "同时将清理相应站点的每日签到配置与记录。",
       "message.providerAdded": "{name} 已纳入监控",
       "message.providerRemoved": "{name} 已移出监控",
+      "message.siteAdded": "{name} 已纳入监控",
+      "message.siteRemoved": "{name} 已移出监控",
       "error.enterDedicatedProxy": "请输入专属代理地址；如需删除请使用“清除专属代理”",
       "message.dedicatedProxySaved": "{name} 的专属代理已保存",
       "message.dedicatedProxyCleared": "{name} 的专属代理已清除",
@@ -596,6 +616,9 @@
       "config.title": "供應商設定",
       "monitor.refreshAll": "全部重新整理",
       "monitor.providers": "供應商",
+      "monitor.sites": "中轉站點",
+      "monitor.representativeBalance": "站點代表餘額",
+      "monitor.channelsTabLabel": "子渠道列表",
       "monitor.providerList": "供應商選擇",
       "monitor.selectProvider": "選擇供應商",
       "monitor.filterProviders": "篩選供應商",
@@ -696,6 +719,8 @@
       "billing.error.http": "計費倍率介面回傳 HTTP {status}",
       "config.reload": "重新讀取 CPA",
       "table.monitor": "監控",
+      "table.site": "中轉站點",
+      "table.siteDomain": "站點網域",
       "table.provider": "供應商",
       "table.baseURL": "Base URL",
       "table.key": "Key",
@@ -751,6 +776,8 @@
       "message.loggedOut": "已登出並清除目前瀏覽器記住的 Key",
       "source.summary": "讀取 {count} 項",
       "source.failed": "，{count} 類介面無法使用",
+      "source.originsFailed": "；站點歸併資料未能讀取，請重新讀取 CPA",
+      "site.unnamed": "未命名站點",
       "provider.defaultOpenAI": "OpenAI 相容 {index}",
       "provider.defaultName": "{source} {index}",
       "footer.dataDir": "持久化目錄：{path}",
@@ -762,9 +789,17 @@
       "config.saveProxy": "儲存代理",
       "config.clearDedicatedProxy": "清除專屬代理",
       "config.monitored": "已納入監控",
+      "config.partialMonitored": "部分監控 ({selected}/{total})",
       "config.unmonitored": "未監控",
+      "config.channelCount": "{count} 條渠道",
+      "config.expand": "展開",
+      "config.collapse": "收合",
+      "config.unselectAll": "取消全部",
+      "config.proxyNoAutoInherit": "新增渠道不會自動繼承；儲存代理後統一套用到目前所選渠道",
+      "config.savedBaseURLInUse": "目前沿用已存位址：{url}",
       "config.dedicatedProxy": "專屬代理 {hint}",
       "monitor.summary": "{count} 個供應商已納入監控",
+      "monitor.siteSummary": "{sites} 個站點 · {providers} 條渠道已納入監控",
       "monitor.updated": "更新：{time}",
       "monitor.neverRefreshed": "尚未重新整理",
       "monitor.noData": "暫無探測資料",
@@ -793,6 +828,7 @@
       "mode.unrestricted": "訂閱或錢包",
       "mode.legacy": "相容回應",
       "balance.notRefreshed": "未重新整理",
+      "balance.noValidBalance": "暫無有效餘額",
       "balance.ruleBased": "額度由速率限制或訂閱規則決定",
       "batch.refreshing": "重新整理中 {completed}/{total}，成功 {succeeded}，失敗 {failed}，重試 {retries} 次",
       "batch.retrying": "第 {retry}/{max} 次重試",
@@ -800,8 +836,12 @@
       "message.settingsSaved": "重新整理設定已儲存",
       "message.globalProxyCleared": "全域代理已清除",
       "confirm.removeProvider": "移出「{name}」將刪除該供應商已儲存的探測歷史，確定繼續？",
+      "confirm.removeSite": "取消監控「{name}」下已勾選的 {count} 條渠道？這將同時刪除對應的歷史記錄。",
+      "confirm.removeCheckinSuffix": "同時將清理相應站點的每日簽到設定與記錄。",
       "message.providerAdded": "{name} 已納入監控",
       "message.providerRemoved": "{name} 已移出監控",
+      "message.siteAdded": "{name} 已納入監控",
+      "message.siteRemoved": "{name} 已移出監控",
       "error.enterDedicatedProxy": "請輸入專屬代理位址；如需刪除請使用「清除專屬代理」",
       "message.dedicatedProxySaved": "{name} 的專屬代理已儲存",
       "message.dedicatedProxyCleared": "{name} 的專屬代理已清除",
@@ -894,6 +934,9 @@
       "config.title": "Provider Configuration",
       "monitor.refreshAll": "Refresh all",
       "monitor.providers": "Providers",
+      "monitor.sites": "Relay sites",
+      "monitor.representativeBalance": "Site balance",
+      "monitor.channelsTabLabel": "Site channels",
       "monitor.providerList": "Provider selection",
       "monitor.selectProvider": "Select provider",
       "monitor.filterProviders": "Filter providers",
@@ -994,6 +1037,8 @@
       "billing.error.http": "The billing multiplier endpoint returned HTTP {status}",
       "config.reload": "Reload from CPA",
       "table.monitor": "Monitor",
+      "table.site": "Relay Site",
+      "table.siteDomain": "Site Domain",
       "table.provider": "Provider",
       "table.baseURL": "Base URL",
       "table.key": "Key",
@@ -1049,6 +1094,8 @@
       "message.loggedOut": "Signed out and removed the key remembered by this browser",
       "source.summary": "Loaded {count} entries",
       "source.failed": "; {count} source types unavailable",
+      "source.originsFailed": "; site grouping data failed to load, please reload CPA",
+      "site.unnamed": "Unnamed site",
       "provider.defaultOpenAI": "OpenAI compatible {index}",
       "provider.defaultName": "{source} {index}",
       "footer.dataDir": "Persistence directory: {path}",
@@ -1060,9 +1107,17 @@
       "config.saveProxy": "Save proxy",
       "config.clearDedicatedProxy": "Clear dedicated proxy",
       "config.monitored": "Monitored",
+      "config.partialMonitored": "Partial ({selected}/{total})",
       "config.unmonitored": "Not monitored",
+      "config.channelCount": "{count} channels",
+      "config.expand": "Expand",
+      "config.collapse": "Collapse",
+      "config.unselectAll": "Unselect all",
+      "config.proxyNoAutoInherit": "Newly selected channels do not inherit automatically; save proxy to apply to all selected channels",
+      "config.savedBaseURLInUse": "Keeping saved URL: {url}",
       "config.dedicatedProxy": "Dedicated proxy {hint}",
       "monitor.summary": "{count} providers monitored",
+      "monitor.siteSummary": "{sites} sites · {providers} channels monitored",
       "monitor.updated": "Updated: {time}",
       "monitor.neverRefreshed": "Not refreshed yet",
       "monitor.noData": "No probe data",
@@ -1091,6 +1146,7 @@
       "mode.unrestricted": "Subscription or wallet",
       "mode.legacy": "Compatible response",
       "balance.notRefreshed": "Not refreshed",
+      "balance.noValidBalance": "No valid balance",
       "balance.ruleBased": "Quota is governed by rate limits or subscription rules",
       "batch.refreshing": "Refreshing {completed}/{total}; {succeeded} succeeded, {failed} failed, {retries} retries",
       "batch.retrying": "Retry {retry}/{max}",
@@ -1098,8 +1154,12 @@
       "message.settingsSaved": "Refresh settings saved",
       "message.globalProxyCleared": "Global proxy cleared",
       "confirm.removeProvider": "Removing “{name}” will delete its saved probe history. Continue?",
+      "confirm.removeSite": "Stop monitoring {count} selected channels under “{name}”? Their saved history will also be deleted.",
+      "confirm.removeCheckinSuffix": "This will also clear daily check-in settings and logs for the affected site.",
       "message.providerAdded": "{name} is now monitored",
       "message.providerRemoved": "{name} was removed from monitoring",
+      "message.siteAdded": "{name} is now monitored",
+      "message.siteRemoved": "{name} was removed from monitoring",
       "error.enterDedicatedProxy": "Enter a dedicated proxy address, or use “Clear dedicated proxy” to remove it",
       "message.dedicatedProxySaved": "Dedicated proxy saved for {name}",
       "message.dedicatedProxyCleared": "Dedicated proxy cleared for {name}",
@@ -1192,6 +1252,9 @@
       "config.title": "Настройка поставщиков",
       "monitor.refreshAll": "Обновить всё",
       "monitor.providers": "Поставщики",
+      "monitor.sites": "Сайты",
+      "monitor.representativeBalance": "Баланс сайта",
+      "monitor.channelsTabLabel": "Каналы сайта",
       "monitor.providerList": "Выбор поставщика",
       "monitor.selectProvider": "Выберите поставщика",
       "monitor.filterProviders": "Фильтр поставщиков",
@@ -1292,6 +1355,8 @@
       "billing.error.http": "Интерфейс множителя тарификации вернул HTTP {status}",
       "config.reload": "Перечитать из CPA",
       "table.monitor": "Мониторинг",
+      "table.site": "Сайт-ретранслятор",
+      "table.siteDomain": "Домен сайта",
       "table.provider": "Поставщик",
       "table.baseURL": "Base URL",
       "table.key": "Ключ",
@@ -1347,6 +1412,8 @@
       "message.loggedOut": "Выполнен выход, сохранённый браузером ключ удалён",
       "source.summary": "Загружено записей: {count}",
       "source.failed": "; недоступно типов источников: {count}",
+      "source.originsFailed": "; не удалось загрузить данные группировки сайтов, перезагрузите CPA",
+      "site.unnamed": "Безымянный сайт",
       "provider.defaultOpenAI": "Совместимый с OpenAI {index}",
       "provider.defaultName": "{source} {index}",
       "footer.dataDir": "Каталог хранения: {path}",
@@ -1358,9 +1425,17 @@
       "config.saveProxy": "Сохранить прокси",
       "config.clearDedicatedProxy": "Очистить отдельный прокси",
       "config.monitored": "Под наблюдением",
+      "config.partialMonitored": "Частично ({selected}/{total})",
       "config.unmonitored": "Не отслеживается",
+      "config.channelCount": "Каналов: {count}",
+      "config.expand": "Развернуть",
+      "config.collapse": "Свернуть",
+      "config.unselectAll": "Снять все",
+      "config.proxyNoAutoInherit": "Новые каналы не наследуют прокси автоматически; сохраните прокси, чтобы применить его ко всем выбранным каналам",
+      "config.savedBaseURLInUse": "Используется сохранённый адрес: {url}",
       "config.dedicatedProxy": "Отдельный прокси {hint}",
       "monitor.summary": "Поставщиков под наблюдением: {count}",
+      "monitor.siteSummary": "Сайтов: {sites} · каналов: {providers}",
       "monitor.updated": "Обновлено: {time}",
       "monitor.neverRefreshed": "Ещё не обновлялось",
       "monitor.noData": "Нет данных проверки",
@@ -1389,6 +1464,7 @@
       "mode.unrestricted": "Подписка или кошелёк",
       "mode.legacy": "Совместимый ответ",
       "balance.notRefreshed": "Не обновлено",
+      "balance.noValidBalance": "Нет актуального баланса",
       "balance.ruleBased": "Квота определяется ограничениями скорости или правилами подписки",
       "batch.refreshing": "Обновление {completed}/{total}: успешно {succeeded}, ошибок {failed}, повторов {retries}",
       "batch.retrying": "Повтор {retry}/{max}",
@@ -1396,8 +1472,12 @@
       "message.settingsSaved": "Настройки обновления сохранены",
       "message.globalProxyCleared": "Общий прокси очищен",
       "confirm.removeProvider": "Удаление «{name}» также удалит сохранённую историю проверок. Продолжить?",
+      "confirm.removeSite": "Убрать из мониторинга выбранные каналы ({count}) сайта «{name}»? Связанная история также будет удалена.",
+      "confirm.removeCheckinSuffix": "Также будут очищены настройки и журнал ежедневной отметки затронутого сайта.",
       "message.providerAdded": "{name} добавлен в мониторинг",
       "message.providerRemoved": "{name} удалён из мониторинга",
+      "message.siteAdded": "{name} добавлен в мониторинг",
+      "message.siteRemoved": "{name} удалён из мониторинга",
       "error.enterDedicatedProxy": "Введите адрес отдельного прокси или удалите его кнопкой «Очистить отдельный прокси»",
       "message.dedicatedProxySaved": "Отдельный прокси для {name} сохранён",
       "message.dedicatedProxyCleared": "Отдельный прокси для {name} очищен",
@@ -1510,6 +1590,8 @@
     let historyError = '';
     let historyRequestID = 0;
     let sourceFailures = 0;
+    let candidateOriginsLoading = false;
+    let candidateOriginsFailed = false;
     let activeTab = 'monitor';
     let checkinLogs = [];
     let checkinLogSiteFilter = '';
@@ -2033,11 +2115,14 @@
           stored.delete(deps.sourceKey(candidate));
         });
         for (const saved of stored.values()) {
+          const hasOrigin = typeof saved.site_origin === 'string';
           next.push({
             sourceType: saved.source_type,
             sourceRef: saved.source_ref,
             name: saved.name,
             baseURL: saved.base_url,
+            siteOrigin: hasOrigin ? saved.site_origin : undefined,
+            saveError: hasOrigin ? '' : undefined,
             apiKey: '',
             keyHint: saved.key_hint,
             saved,
@@ -2045,10 +2130,45 @@
             missing: true
           });
         }
+        next.forEach(candidate => {
+          if (candidate.saved && candidate.saved.base_url === candidate.baseURL && typeof candidate.saved.site_origin === 'string') {
+            candidate.siteOrigin = candidate.saved.site_origin;
+            candidate.saveError = '';
+          }
+        });
+
+        let originFailed = false;
+        if (typeof deps.resolveOrigins === 'function') {
+          try {
+            const resolved = await deps.resolveOrigins(next, signal);
+            if (signal.aborted || gen !== candidateLoadGeneration || !deps.isLoggedIn()) {
+              return { configPromise: Promise.resolve(false), aborted: true };
+            }
+            next.forEach(candidate => {
+              const item = resolved && typeof resolved.get === 'function' ? resolved.get(candidate.baseURL) : undefined;
+              if (item && typeof item.siteOrigin === 'string' && typeof item.saveError === 'string') {
+                candidate.siteOrigin = item.siteOrigin;
+                candidate.saveError = item.saveError;
+              }
+            });
+            if (next.some(candidate => typeof candidate.siteOrigin !== 'string' || typeof candidate.saveError !== 'string')) {
+              originFailed = true;
+            }
+          } catch (err) {
+            if (signal.aborted || gen !== candidateLoadGeneration || !deps.isLoggedIn()) {
+              return { configPromise: Promise.resolve(false), aborted: true };
+            }
+            if (err && (err.status === 401 || err.status === 403)) {
+              throw err;
+            }
+            originFailed = true;
+          }
+        }
+
         const lang = deps.getLanguage();
         next.sort((left, right) => left.name.localeCompare(right.name, lang));
         deps.setCandidates(next);
-        deps.onCandidatesLoaded?.(failed);
+        deps.onCandidatesLoaded?.(failed, originFailed);
 
         const explicitUpdates = collectProviderNameUpdates(next, false);
         if (explicitUpdates.length > 0) {
@@ -2185,6 +2305,1010 @@
     }
     // @provider-name-helpers:end
 
+    // @site-grouping-helpers:start
+    const MAX_ORIGIN_REQUEST_BYTES = 1024 * 1024;
+    const OVERSIZED_BASE_URL_ERROR = 'Base URL is too long';
+
+    function siteItemSourceKey(item) {
+      return String(item?.sourceType || item?.source_type || '') + '\u0000' + String(item?.sourceRef || item?.source_ref || '');
+    }
+
+    function siteDomainFromOrigin(origin) {
+      return String(origin || '').replace(/^https?:\/\//i, '');
+    }
+
+    function deriveSiteDisplayName(members, address, fallbackName = '') {
+      const names = (Array.isArray(members) ? members : []).map(item => String(item?.name || '').trim());
+      if (names.length === 1) {
+        return names[0] || address || fallbackName;
+      }
+      if (names.length > 1) {
+        const firstCodePoints = Array.from(names[0]);
+        let prefixLen = firstCodePoints.length;
+        for (let i = 1; i < names.length && prefixLen > 0; i++) {
+          const otherCodePoints = Array.from(names[i]);
+          const limit = Math.min(prefixLen, otherCodePoints.length);
+          let match = 0;
+          while (match < limit && firstCodePoints[match] === otherCodePoints[match]) {
+            match++;
+          }
+          prefixLen = match;
+        }
+        const trimmedPrefix = firstCodePoints.slice(0, prefixLen).join('').replace(/[-_ ]+$/, '');
+        if (Array.from(trimmedPrefix).length >= 2) {
+          return trimmedPrefix;
+        }
+        return names[0] || address || fallbackName;
+      }
+      return address || fallbackName;
+    }
+
+    function effectiveConfigSource(candidate) {
+      const saveError = typeof candidate?.saveError === 'string' ? candidate.saveError : '';
+      if (saveError && candidate?.saved) {
+        return {
+          baseURL: String(candidate.saved.base_url || ''),
+          siteOrigin: typeof candidate.saved.site_origin === 'string' ? candidate.saved.site_origin : ''
+        };
+      }
+      return {
+        baseURL: String(candidate?.baseURL ?? candidate?.base_url ?? ''),
+        siteOrigin: typeof candidate?.siteOrigin === 'string'
+          ? candidate.siteOrigin
+          : (typeof candidate?.site_origin === 'string' ? candidate.site_origin : '')
+      };
+    }
+
+    function checkboxGroupState(total, selectedCount) {
+      if (!total || total <= 0) {
+        return { checked: false, indeterminate: false };
+      }
+      if (selectedCount >= total) {
+        return { checked: true, indeterminate: false };
+      }
+      if (selectedCount > 0) {
+        return { checked: false, indeterminate: true };
+      }
+      return { checked: false, indeterminate: false };
+    }
+
+    function buildSiteGroups(items, language = 'zh-CN', fallbackName = '', options = {}) {
+      const list = Array.isArray(items) ? items : [];
+      const resolveSource = typeof options?.resolveSource === 'function' ? options.resolveSource : null;
+      const seen = new Set();
+      const buckets = new Map();
+
+      for (const item of list) {
+        if (!item) continue;
+        const itemKey = siteItemSourceKey(item);
+        if (seen.has(itemKey)) continue;
+        seen.add(itemKey);
+
+        const src = resolveSource
+          ? resolveSource(item)
+          : {
+              baseURL: String(item.baseURL ?? item.base_url ?? ''),
+              siteOrigin: typeof item.siteOrigin === 'string'
+                ? item.siteOrigin
+                : (typeof item.site_origin === 'string' ? item.site_origin : '')
+            };
+        const origin = typeof src?.siteOrigin === 'string' ? src.siteOrigin : '';
+        const rawURL = String(src?.baseURL || '');
+
+        let key;
+        let address;
+        let domain;
+        if (origin) {
+          key = 'origin:' + origin;
+          address = origin;
+          domain = siteDomainFromOrigin(origin);
+        } else if (rawURL) {
+          key = 'raw:' + rawURL;
+          address = rawURL;
+          domain = rawURL;
+        } else {
+          key = 'missing:' + itemKey;
+          address = '';
+          domain = '—';
+        }
+
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = { key, origin, address, domain, members: [] };
+          buckets.set(key, bucket);
+        }
+        bucket.members.push(item);
+      }
+
+      const groups = [];
+      for (const bucket of buckets.values()) {
+        bucket.members.sort((left, right) => {
+          const leftKey = siteItemSourceKey(left);
+          const rightKey = siteItemSourceKey(right);
+          return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+        });
+        groups.push({
+          key: bucket.key,
+          origin: bucket.origin,
+          address: bucket.address,
+          domain: bucket.domain,
+          name: deriveSiteDisplayName(bucket.members, bucket.address, fallbackName),
+          members: bucket.members
+        });
+      }
+
+      groups.sort((left, right) => {
+        const cmp = left.name.localeCompare(right.name, language);
+        if (cmp !== 0) return cmp;
+        return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+      });
+      return groups;
+    }
+
+    async function resolveCandidateOrigins(candidateList, options = {}) {
+      const { authFetch, apiPrefix = '', signal, maxBatchBytes = MAX_ORIGIN_REQUEST_BYTES } = options;
+      const result = new Map();
+      const pending = [];
+      const queued = new Set();
+      const encoder = new TextEncoder();
+
+      for (const candidate of Array.isArray(candidateList) ? candidateList : []) {
+        const raw = String(candidate?.baseURL || '');
+        const saved = candidate?.saved;
+        if (saved && saved.base_url === raw && typeof saved.site_origin === 'string') {
+          result.set(raw, { siteOrigin: saved.site_origin, saveError: '' });
+          continue;
+        }
+        if (result.has(raw) || queued.has(raw)) continue;
+        queued.add(raw);
+
+        const singleBytes = encoder.encode(JSON.stringify({ base_urls: [raw] })).length;
+        if (singleBytes > maxBatchBytes) {
+          result.set(raw, { siteOrigin: '', saveError: OVERSIZED_BASE_URL_ERROR });
+          continue;
+        }
+        pending.push(raw);
+      }
+
+      const batches = [];
+      let currentBatch = [];
+      for (const raw of pending) {
+        const nextBatch = currentBatch.concat(raw);
+        if (currentBatch.length > 0 && encoder.encode(JSON.stringify({ base_urls: nextBatch })).length > maxBatchBytes) {
+          batches.push(currentBatch);
+          currentBatch = [raw];
+        } else {
+          currentBatch = nextBatch;
+        }
+      }
+      if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+      }
+
+      for (const batch of batches) {
+        const resp = await authFetch(apiPrefix + '/provider-origins', {
+          method: 'POST',
+          body: JSON.stringify({ base_urls: batch }),
+          signal
+        });
+        if (
+          !resp ||
+          !Array.isArray(resp.origins) ||
+          !Array.isArray(resp.save_errors) ||
+          resp.origins.length !== batch.length ||
+          resp.save_errors.length !== batch.length ||
+          !resp.origins.every(v => typeof v === 'string') ||
+          !resp.save_errors.every(v => typeof v === 'string')
+        ) {
+          throw new Error('Invalid provider origins response');
+        }
+        for (let i = 0; i < batch.length; i++) {
+          result.set(batch[i], {
+            siteOrigin: resp.origins[i],
+            saveError: resp.save_errors[i]
+          });
+        }
+      }
+
+      return result;
+    }
+
+    function createSessionLoginRunner(deps) {
+      let sessionGeneration = 0;
+
+      function invalidateSession() {
+        return ++sessionGeneration;
+      }
+
+      function currentGeneration() {
+        return sessionGeneration;
+      }
+
+      function isCurrent(gen) {
+        return gen === sessionGeneration;
+      }
+
+      async function login(key, remember, expiresAt) {
+        if (!key) {
+          throw (typeof deps.emptyKeyError === 'function' ? deps.emptyKeyError() : new Error('Management key is required'));
+        }
+        const gen = ++sessionGeneration;
+        deps.resetCoordinators?.();
+        deps.setSessionKey?.(key, remember ? expiresAt : undefined);
+
+        let nextState;
+        try {
+          nextState = await deps.fetchState();
+        } catch (err) {
+          if (gen !== sessionGeneration) return { aborted: true, gen };
+          throw err;
+        }
+        if (gen !== sessionGeneration) return { aborted: true, gen };
+        deps.applyState?.(nextState);
+
+        let loadResult;
+        try {
+          loadResult = await deps.loadCandidates();
+        } catch (err) {
+          if (gen !== sessionGeneration) return { aborted: true, gen };
+          throw err;
+        }
+        if (gen !== sessionGeneration || loadResult?.aborted) {
+          return { aborted: true, gen };
+        }
+
+        if (remember) deps.onRemember?.(key, expiresAt);
+        else deps.onClearRemember?.();
+        deps.onShowApp?.();
+        deps.onRenderAll?.();
+        deps.onSchedulePoll?.();
+        return { aborted: false, gen };
+      }
+
+      return { invalidateSession, currentGeneration, isCurrent, login };
+    }
+
+    function createSiteConfigController(deps) {
+      const expandedSiteKeys = new Set();
+      const siteProxyDrafts = new Map();
+
+      function resetSession() {
+        expandedSiteKeys.clear();
+        siteProxyDrafts.clear();
+      }
+
+      function isExpanded(siteKey) {
+        return expandedSiteKeys.has(siteKey);
+      }
+
+      function getSiteProxyDraft(siteKey) {
+        return siteProxyDrafts.get(siteKey) || '';
+      }
+
+      function setSiteProxyDraft(siteKey, value) {
+        const text = String(value ?? '');
+        if (text) siteProxyDrafts.set(siteKey, text);
+        else siteProxyDrafts.delete(siteKey);
+      }
+
+      function selectedProviderPayloads(proxyOverrides = new Map(), selectionOverrides = new Map()) {
+        const list = Array.isArray(deps.getCandidates()) ? deps.getCandidates() : [];
+        const out = [];
+        for (const candidate of list) {
+          const key = siteItemSourceKey(candidate);
+          const isSelected = selectionOverrides.has(key) ? Boolean(selectionOverrides.get(key)) : Boolean(candidate.selected);
+          if (!isSelected) continue;
+          if (!candidate.saved && candidate.saveError) continue;
+          const invalidFallback = Boolean(candidate.saveError && candidate.saved);
+          const effective = effectiveConfigSource(candidate);
+          const payload = {
+            source_type: candidate.sourceType,
+            source_ref: candidate.sourceRef,
+            name: candidate.name,
+            base_url: effective.baseURL
+          };
+          if (candidate.saved) payload.id = candidate.saved.id;
+          if (candidate.apiKey && !invalidFallback) payload.api_key = candidate.apiKey;
+          if (proxyOverrides.has(key)) payload.proxy_url = proxyOverrides.get(key);
+          out.push(payload);
+        }
+        return out;
+      }
+
+      function willDeleteCheckinSite(removingCandidates, selectionOverrides) {
+        const savedByID = new Map((deps.getState()?.providers || []).map(provider => [provider.id, provider]));
+        const removedOrigins = new Set();
+        for (const candidate of removingCandidates) {
+          const id = candidate?.saved?.id;
+          if (!id) continue;
+          const persisted = savedByID.get(id);
+          const oldOrigin = typeof persisted?.site_origin === 'string' ? persisted.site_origin : '';
+          if (oldOrigin) removedOrigins.add(oldOrigin);
+        }
+        if (removedOrigins.size === 0) return false;
+
+        const remainingOrigins = new Set();
+        const list = Array.isArray(deps.getCandidates()) ? deps.getCandidates() : [];
+        for (const candidate of list) {
+          const key = siteItemSourceKey(candidate);
+          const isSelected = selectionOverrides.has(key) ? Boolean(selectionOverrides.get(key)) : Boolean(candidate.selected);
+          if (!isSelected) continue;
+          if (!candidate.saved && candidate.saveError) continue;
+          const origin = effectiveConfigSource(candidate).siteOrigin;
+          if (origin) remainingOrigins.add(origin);
+        }
+        for (const origin of removedOrigins) {
+          if (!remainingOrigins.has(origin)) return true;
+        }
+        return false;
+      }
+
+      function buildSiteViewModels() {
+        const groups = buildSiteGroups(
+          deps.getCandidates(),
+          deps.getLanguage(),
+          deps.t('site.unnamed'),
+          { resolveSource: effectiveConfigSource }
+        );
+        return groups.map(group => {
+          const selectedMembers = group.members.filter(c => Boolean(c.selected));
+          const configurableMembers = group.members.filter(c => c.saveError === '' || Boolean(c.selected));
+          const cbState = checkboxGroupState(configurableMembers.length, selectedMembers.length);
+          const readOnly = configurableMembers.length === 0;
+          const firstSaveError = group.members.find(c => Boolean(c.saveError))?.saveError || '';
+          const proxyHint = selectedMembers.find(c => c.saved?.proxy_configured && c.saved?.proxy_hint)?.saved?.proxy_hint || '';
+          const hasConfiguredProxy = selectedMembers.some(c => Boolean(c.saved?.proxy_configured));
+          const showUnselectAll = cbState.indeterminate;
+          const expanded = expandedSiteKeys.has(group.key);
+          return {
+            ...group,
+            selectedMembers,
+            configurableMembers,
+            checkboxState: cbState,
+            readOnly,
+            firstSaveError,
+            proxyHint,
+            hasConfiguredProxy,
+            showUnselectAll,
+            expanded
+          };
+        });
+      }
+
+      function render() {
+        const t = deps.t;
+        const esc = deps.escapeHTML;
+        const busy = Boolean(deps.isBusy()) || Boolean(deps.isWriteBlocked());
+        const sites = buildSiteViewModels();
+        const rowsParts = [];
+
+        for (const site of sites) {
+          const encSiteKey = encodeURIComponent(site.key);
+          const selectedCount = site.selectedMembers.length;
+          const totalCount = site.members.length;
+          const masterDisabled = busy || site.readOnly;
+          const proxyInputDisabled = busy || site.readOnly;
+          const proxySaveDisabled = busy || site.readOnly || selectedCount === 0;
+          const proxyClearDisabled = busy || site.readOnly || !site.hasConfiguredProxy;
+          const statusHTML = selectedCount === 0
+            ? `<span class="status-pill">${esc(t('config.unmonitored'))}</span>`
+            : site.checkboxState.checked
+              ? `<span class="status-pill ok">${esc(t('config.monitored'))}</span>`
+              : `<span class="status-pill">${esc(t('config.partialMonitored', { selected: selectedCount, total: site.configurableMembers.length }))}</span>`;
+          const unselectAllHTML = site.showUnselectAll
+            ? `<button class="btn btn-small site-unselect-all" data-site-key="${esc(encSiteKey)}" type="button" ${busy ? 'disabled' : ''}>${esc(t('config.unselectAll'))}</button>`
+            : '';
+          const readOnlyHintHTML = site.readOnly && site.firstSaveError
+            ? `<div class="site-child-error">${esc(site.firstSaveError)}</div>`
+            : '';
+          const proxyNoteHTML = !site.readOnly && site.configurableMembers.length > 1
+            ? `<div class="site-proxy-hint">${esc(t('config.proxyNoAutoInherit'))}</div>`
+            : '';
+          const placeholder = site.proxyHint
+            ? t('settings.configured', { hint: site.proxyHint })
+            : t('config.inheritProxy');
+
+          rowsParts.push(`<tr class="site-row" data-site-key="${esc(encSiteKey)}">
+            <td class="select-cell"><input class="site-select" data-site-key="${esc(encSiteKey)}" type="checkbox" aria-label="${esc(t('config.monitorAria', { name: site.name }))}" ${site.checkboxState.checked ? 'checked' : ''} ${masterDisabled ? 'disabled' : ''}></td>
+            <td><div class="site-row-head"><button class="btn btn-small site-expand" data-site-key="${esc(encSiteKey)}" type="button" aria-expanded="${site.expanded ? 'true' : 'false'}">${esc(site.expanded ? t('config.collapse') : t('config.expand'))}</button><span class="provider-name">${esc(site.name)}</span><span class="site-count-tag">${esc(t('config.channelCount', { count: totalCount }))}</span></div>${readOnlyHintHTML}</td>
+            <td class="base-url">${esc(site.domain)}</td>
+            <td class="proxy-cell"><div class="proxy-input-row"><input class="site-proxy" data-site-key="${esc(encSiteKey)}" type="password" autocomplete="off" placeholder="${esc(placeholder)}" ${proxyInputDisabled ? 'disabled' : ''}><button class="btn btn-small site-proxy-save" data-site-key="${esc(encSiteKey)}" type="button" ${proxySaveDisabled ? 'disabled' : ''}>${esc(t('config.saveProxy'))}</button><button class="btn btn-small btn-danger site-proxy-clear" data-site-key="${esc(encSiteKey)}" type="button" ${proxyClearDisabled ? 'disabled' : ''}>${esc(t('config.clearDedicatedProxy'))}</button></div>${proxyNoteHTML}</td>
+            <td class="monitor-state"><div class="site-status-cell">${statusHTML}${unselectAllHTML}</div></td>
+          </tr>`);
+
+          if (site.expanded) {
+            for (const candidate of site.members) {
+              const childKey = siteItemSourceKey(candidate);
+              const encChildKey = encodeURIComponent(childKey);
+              const childSelected = Boolean(candidate.selected);
+              const unsavableNew = !childSelected && Boolean(candidate.saveError);
+              const childDisabled = busy || unsavableNew;
+              const invalidSavedFallback = Boolean(candidate.saveError && candidate.saved);
+              const errorBlock = candidate.saveError
+                ? `<div class="site-child-error">${esc(candidate.saveError)}</div>`
+                : '';
+              const savedFallbackBlock = invalidSavedFallback
+                ? `<div class="site-proxy-hint">${esc(t('config.savedBaseURLInUse', { url: candidate.saved.base_url }))}</div>`
+                : '';
+              rowsParts.push(`<tr class="site-child-row" data-site-key="${esc(encSiteKey)}" data-source-key="${esc(encChildKey)}">
+                <td class="select-cell"><input class="provider-select" data-site-key="${esc(encSiteKey)}" data-source-key="${esc(encChildKey)}" type="checkbox" aria-label="${esc(t('config.monitorAria', { name: candidate.name }))}" ${childSelected ? 'checked' : ''} ${childDisabled ? 'disabled' : ''}></td>
+                <td class="site-child-indent"><div class="provider-name">${esc(candidate.name)}</div><span class="type-tag">${esc(deps.sourceLabel(candidate.sourceType))}${candidate.missing ? esc(t('config.missingCPA')) : ''}</span></td>
+                <td class="base-url"><div>${esc(candidate.baseURL)}</div>${savedFallbackBlock}${errorBlock}</td>
+                <td class="key-hint">${esc(candidate.keyHint)}</td>
+                <td class="monitor-state">${childSelected ? `<span class="status-pill ok">${esc(t('config.monitored'))}</span>` : `<span class="status-pill">${esc(t('config.unmonitored'))}</span>`}</td>
+              </tr>`);
+            }
+          }
+        }
+
+        const snapshot = { sites, rowsHTML: rowsParts.join('') };
+        deps.onRenderView?.(snapshot);
+        return snapshot;
+      }
+
+      function toggleExpand(siteKey) {
+        if (expandedSiteKeys.has(siteKey)) expandedSiteKeys.delete(siteKey);
+        else expandedSiteKeys.add(siteKey);
+        return render();
+      }
+
+      async function persistSelectedProviders(proxyOverrides = new Map(), selectionOverrides = new Map(), onCommitted) {
+        const gen = deps.getSessionGen();
+        deps.beforeMutation?.();
+        const response = await deps.putProviders(selectedProviderPayloads(proxyOverrides, selectionOverrides));
+        if (gen !== deps.getSessionGen()) {
+          return { aborted: true };
+        }
+        deps.setStateProviders(response || {});
+        deps.syncCandidatesFromState();
+        deps.afterMutation?.();
+        if (typeof onCommitted === 'function') onCommitted(response);
+        render();
+        deps.onMonitorUpdated?.();
+        try {
+          await deps.reloadCheckinAfterMutation?.();
+        } catch {}
+        return { aborted: false, response };
+      }
+
+      async function setSiteSelection(siteKey, nextChecked, childSourceKey) {
+        if (deps.isBusy() || deps.isWriteBlocked()) {
+          render();
+          return;
+        }
+        const site = buildSiteViewModels().find(s => s.key === siteKey);
+        if (!site) {
+          render();
+          return;
+        }
+
+        const selectionOverrides = new Map();
+        let toastSuccessKey = '';
+        let toastVars = {};
+
+        if (childSourceKey !== undefined && childSourceKey !== null && childSourceKey !== '') {
+          const candidate = site.members.find(c => siteItemSourceKey(c) === childSourceKey);
+          if (!candidate) {
+            render();
+            return;
+          }
+          const targetChecked = Boolean(nextChecked);
+          if (targetChecked && !candidate.selected && candidate.saveError) {
+            render();
+            return;
+          }
+          if (Boolean(candidate.selected) === targetChecked) {
+            render();
+            return;
+          }
+          selectionOverrides.set(childSourceKey, targetChecked);
+          if (!targetChecked) {
+            let msg = deps.t('confirm.removeProvider', { name: candidate.name });
+            if (willDeleteCheckinSite([candidate], selectionOverrides)) {
+              msg += ' ' + deps.t('confirm.removeCheckinSuffix');
+            }
+            if (!deps.confirm(msg)) {
+              render();
+              return;
+            }
+          }
+          toastSuccessKey = targetChecked ? 'message.providerAdded' : 'message.providerRemoved';
+          toastVars = { name: candidate.name };
+        } else {
+          if (site.readOnly) {
+            render();
+            return;
+          }
+          const targetChecked = Boolean(nextChecked);
+          const targets = targetChecked
+            ? site.configurableMembers.filter(c => !c.selected)
+            : site.selectedMembers;
+          if (!targets.length) {
+            render();
+            return;
+          }
+          for (const candidate of targets) {
+            selectionOverrides.set(siteItemSourceKey(candidate), targetChecked);
+          }
+          if (!targetChecked) {
+            let msg = deps.t('confirm.removeSite', { name: site.name, count: targets.length });
+            if (willDeleteCheckinSite(targets, selectionOverrides)) {
+              msg += ' ' + deps.t('confirm.removeCheckinSuffix');
+            }
+            if (!deps.confirm(msg)) {
+              render();
+              return;
+            }
+          }
+          toastSuccessKey = targetChecked ? 'message.siteAdded' : 'message.siteRemoved';
+          toastVars = { name: site.name };
+        }
+
+        const gen = deps.getSessionGen();
+        deps.setMutating(true);
+        render();
+        try {
+          const result = await persistSelectedProviders(new Map(), selectionOverrides);
+          if (!result.aborted && toastSuccessKey) {
+            deps.onToast?.(deps.t(toastSuccessKey, toastVars));
+          }
+        } catch (error) {
+          if (gen === deps.getSessionGen()) {
+            deps.onActionError?.(error);
+          }
+        } finally {
+          if (gen === deps.getSessionGen()) {
+            deps.setMutating(false);
+            render();
+            deps.flushPendingSync?.();
+          }
+        }
+      }
+
+      async function setSiteProxy(siteKey, clear) {
+        if (deps.isBusy() || deps.isWriteBlocked()) return;
+        const site = buildSiteViewModels().find(s => s.key === siteKey);
+        if (!site || site.readOnly || site.selectedMembers.length === 0) return;
+
+        const proxyOverrides = new Map();
+        if (clear) {
+          if (!site.hasConfiguredProxy) return;
+          for (const candidate of site.selectedMembers) {
+            proxyOverrides.set(siteItemSourceKey(candidate), '');
+          }
+        } else {
+          const proxy = getSiteProxyDraft(siteKey).trim();
+          if (!proxy) {
+            throw new Error(deps.t('error.enterDedicatedProxy'));
+          }
+          for (const candidate of site.selectedMembers) {
+            proxyOverrides.set(siteItemSourceKey(candidate), proxy);
+          }
+        }
+
+        const gen = deps.getSessionGen();
+        deps.setMutating(true);
+        render();
+        try {
+          const result = await persistSelectedProviders(proxyOverrides, new Map(), () => {
+            if (!clear) siteProxyDrafts.delete(siteKey);
+          });
+          if (!result.aborted) {
+            deps.onToast?.(deps.t(clear ? 'message.dedicatedProxyCleared' : 'message.dedicatedProxySaved', { name: site.name }));
+          }
+        } catch (error) {
+          if (gen !== deps.getSessionGen()) return;
+          throw error;
+        } finally {
+          if (gen === deps.getSessionGen()) {
+            deps.setMutating(false);
+            render();
+            deps.flushPendingSync?.();
+          }
+        }
+      }
+
+      return {
+        resetSession,
+        isExpanded,
+        toggleExpand,
+        getSiteProxyDraft,
+        setSiteProxyDraft,
+        selectedProviderPayloads,
+        persistSelectedProviders,
+        setSiteSelection,
+        setSiteProxy,
+        render
+      };
+    }
+
+    function extractSnapshotNumericRemaining(snapshot) {
+      if (!snapshot) return null;
+      const details = snapshot.details && typeof snapshot.details === 'object' && !Array.isArray(snapshot.details)
+        ? snapshot.details
+        : null;
+      const candidates = [
+        details?.remaining,
+        details?.balance,
+        details?.quota?.remaining,
+        snapshot.remaining
+      ];
+      for (const value of candidates) {
+        if (value !== undefined && value !== null && value !== '') {
+          const num = Number(value);
+          if (Number.isFinite(num)) return num;
+        }
+      }
+      return null;
+    }
+
+    function siteBalanceSummary(site) {
+      const members = Array.isArray(site?.members) ? site.members : [];
+      let hasSnapshots = false;
+      let latestMs = -Infinity;
+      let observedAt = '';
+      let fallbackObservedAt = '';
+
+      for (const member of members) {
+        const latest = member?.latest;
+        if (!latest) continue;
+        hasSnapshots = true;
+        const rawTime = String(latest.observed_at || '').trim();
+        if (rawTime) {
+          if (!fallbackObservedAt) fallbackObservedAt = rawTime;
+          const ms = Date.parse(rawTime);
+          if (Number.isFinite(ms) && ms > latestMs) {
+            latestMs = ms;
+            observedAt = rawTime;
+          }
+        }
+      }
+      if (!observedAt) observedAt = fallbackObservedAt;
+
+      let numericSnapshot = null;
+      let ruleSnapshot = null;
+      for (const member of members) {
+        const latest = member?.latest;
+        if (!latest || latest.success !== true || latest.is_valid === false) continue;
+        if (latest.unlimited === true || extractSnapshotNumericRemaining(latest) !== null) {
+          numericSnapshot = latest;
+          break;
+        }
+        if (!ruleSnapshot) ruleSnapshot = latest;
+      }
+
+      return {
+        snapshot: numericSnapshot || ruleSnapshot || null,
+        observedAt,
+        hasSnapshots
+      };
+    }
+
+    function filterMonitorSites(sites, filter, language = 'zh-CN', sourceLabelFn = type => String(type || '')) {
+      const list = Array.isArray(sites) ? sites : [];
+      const needle = String(filter || '').trim().toLocaleLowerCase(language);
+      if (!needle) return list;
+      return list.filter(site => {
+        if ([site.name, site.domain, site.address].some(value => String(value || '').toLocaleLowerCase(language).includes(needle))) {
+          return true;
+        }
+        return (site.members || []).some(member =>
+          [member.name, member.base_url, member.baseURL, sourceLabelFn(member.source_type || member.sourceType)]
+            .some(value => String(value || '').toLocaleLowerCase(language).includes(needle))
+        );
+      });
+    }
+
+    function createSiteMonitorController(deps) {
+      let selectedSiteKey = '';
+      const lastProviderBySite = new Map();
+      let refreshSubmitting = false;
+      let historyFetchToken = 0;
+      let lastHistoryKey = '';
+
+      function resetSession() {
+        selectedSiteKey = '';
+        lastProviderBySite.clear();
+        refreshSubmitting = false;
+        historyFetchToken++;
+        lastHistoryKey = '';
+      }
+
+      function getSites() {
+        return buildSiteGroups(
+          deps.getState()?.providers || [],
+          deps.getLanguage(),
+          deps.fallbackName()
+        );
+      }
+
+      function getSelectedSiteKey() {
+        return selectedSiteKey;
+      }
+
+      function isRefreshing() {
+        return refreshSubmitting;
+      }
+
+      function findProviderInSites(sites, providerID) {
+        if (!providerID) return null;
+        for (const site of sites) {
+          for (const member of site.members) {
+            if (member.id === providerID) return { site, member };
+          }
+        }
+        return null;
+      }
+
+      function ensureSelection(sitesInput) {
+        const sites = sitesInput || getSites();
+        const currentID = deps.getSelectedProviderID();
+        if (!sites.length) {
+          const hadAny = Boolean(selectedSiteKey || currentID);
+          selectedSiteKey = '';
+          if (currentID) deps.setSelectedProviderID('');
+          if (hadAny) {
+            deps.setDetailMode?.('current');
+            lastHistoryKey = '';
+            historyFetchToken++;
+            deps.onResetHistory?.();
+          }
+          return hadAny;
+        }
+
+        const existingMatch = findProviderInSites(sites, currentID);
+        if (existingMatch) {
+          selectedSiteKey = existingMatch.site.key;
+          lastProviderBySite.set(existingMatch.site.key, existingMatch.member.id);
+          return false;
+        }
+
+        let targetSite = sites.find(site => site.key === selectedSiteKey) || sites[0];
+        const rememberedID = lastProviderBySite.get(targetSite.key);
+        const nextMember = targetSite.members.find(m => m.id === rememberedID) || targetSite.members[0];
+        selectedSiteKey = targetSite.key;
+        lastProviderBySite.set(targetSite.key, nextMember.id);
+        deps.setSelectedProviderID(nextMember.id);
+        if (currentID) deps.setDetailMode?.('current');
+        lastHistoryKey = '';
+        historyFetchToken++;
+        deps.onResetHistory?.();
+        return true;
+      }
+
+      function syncHistoryForCurrent(force = false) {
+        if (deps.getDetailMode?.() !== 'history') return false;
+        const sites = getSites();
+        const match = findProviderInSites(sites, deps.getSelectedProviderID());
+        if (!match) return false;
+        const provider = match.member;
+        const snapKey = provider.id + ':' + String(provider.latest?.id ?? '');
+        if (!force && snapKey === lastHistoryKey) return false;
+        lastHistoryKey = snapKey;
+        const token = ++historyFetchToken;
+        const targetID = provider.id;
+        void deps.loadHistory?.(provider, () => token === historyFetchToken && deps.getSelectedProviderID() === targetID);
+        return true;
+      }
+
+      function selectMonitorSite(siteKey) {
+        if (!siteKey || siteKey === selectedSiteKey) return false;
+        const site = getSites().find(s => s.key === siteKey);
+        if (!site || !site.members.length) return false;
+        const rememberedID = lastProviderBySite.get(siteKey);
+        const nextMember = site.members.find(m => m.id === rememberedID) || site.members[0];
+        selectedSiteKey = siteKey;
+        lastProviderBySite.set(siteKey, nextMember.id);
+        const changedProvider = nextMember.id !== deps.getSelectedProviderID();
+        deps.setSelectedProviderID(nextMember.id);
+        if (changedProvider) {
+          lastHistoryKey = '';
+          historyFetchToken++;
+          deps.onResetScroll?.();
+          deps.onResetHistory?.();
+        }
+        deps.onRender?.();
+        if (changedProvider && deps.getDetailMode?.() === 'history') {
+          syncHistoryForCurrent();
+        }
+        return true;
+      }
+
+      function selectMonitorProvider(providerID) {
+        if (!providerID || providerID === deps.getSelectedProviderID()) return false;
+        const match = findProviderInSites(getSites(), providerID);
+        if (!match) return false;
+        selectedSiteKey = match.site.key;
+        lastProviderBySite.set(match.site.key, match.member.id);
+        deps.setSelectedProviderID(match.member.id);
+        lastHistoryKey = '';
+        historyFetchToken++;
+        deps.onResetScroll?.();
+        deps.onResetHistory?.();
+        deps.onRender?.();
+        if (deps.getDetailMode?.() === 'history') {
+          syncHistoryForCurrent();
+        }
+        return true;
+      }
+
+      async function refreshProviders(providerIDs) {
+        const curState = deps.getState();
+        if (refreshSubmitting || Boolean(curState?.active_batch)) return;
+        const gen = deps.getSessionGen();
+        refreshSubmitting = true;
+        deps.bumpStateVersion?.();
+        deps.onRender?.();
+        try {
+          const batch = await deps.postRefresh(providerIDs || []);
+          if (gen !== deps.getSessionGen()) return;
+          deps.bumpStateVersion?.();
+          const latestState = deps.getState();
+          if (latestState) latestState.active_batch = batch;
+          deps.onToast?.();
+          deps.onSchedulePoll?.();
+        } catch (error) {
+          if (gen !== deps.getSessionGen()) return;
+          throw error;
+        } finally {
+          if (gen === deps.getSessionGen()) {
+            refreshSubmitting = false;
+            deps.onRender?.();
+          }
+        }
+      }
+
+      async function refreshSite(siteKey) {
+        const curState = deps.getState();
+        if (refreshSubmitting || Boolean(curState?.active_batch)) return;
+        const site = getSites().find(s => s.key === siteKey);
+        if (!site) return;
+        const ids = site.members.map(m => m.id).filter(Boolean);
+        if (!ids.length) return;
+        return refreshProviders(ids);
+      }
+
+      return {
+        resetSession,
+        getSites,
+        getSelectedSiteKey,
+        isRefreshing,
+        ensureSelection,
+        syncHistoryForCurrent,
+        selectMonitorSite,
+        selectMonitorProvider,
+        refreshProviders,
+        refreshSite
+      };
+    }
+
+    function createSiteCleanupController(deps) {
+      function getGroups(providers) {
+        return buildSiteGroups(providers || [], deps.getLanguage(), deps.t('site.unnamed'));
+      }
+
+      function membershipSignature(providers) {
+        return (Array.isArray(providers) ? providers : [])
+          .map(p => `${p.id}\u0000${siteItemSourceKey(p)}\u0000${typeof p.site_origin === 'string' ? p.site_origin : ''}`)
+          .sort()
+          .join('\n');
+      }
+
+      function siteAndProviderLabels(providers) {
+        const groups = getGroups(providers);
+        const siteNameByKey = new Map(groups.map(site => [site.key, site.name]));
+        const providerNameByID = new Map((providers || []).map(provider => [provider.id, provider.name]));
+        return { siteNameByKey, providerNameByID };
+      }
+
+      function createZoneState(providers, selectedIDs, allSelected) {
+        const validIDs = new Set((providers || []).map(p => p.id));
+        const isAll = Boolean(allSelected) && validIDs.size > 0;
+        const nextSelected = new Set();
+        if (isAll) {
+          for (const id of validIDs) nextSelected.add(id);
+        } else {
+          for (const id of selectedIDs || []) {
+            if (validIDs.has(id)) nextSelected.add(id);
+          }
+        }
+        return { selectedIDs: nextSelected, allSelected: isAll };
+      }
+
+      function siteCheckboxState(zoneState, providers, siteKey) {
+        const site = getGroups(providers).find(s => s.key === siteKey);
+        if (!site) return checkboxGroupState(0, 0);
+        const selectedCount = site.members.filter(m => zoneState.allSelected || zoneState.selectedIDs.has(m.id)).length;
+        return checkboxGroupState(site.members.length, selectedCount);
+      }
+
+      function toggleAll(zoneState, providers, checked) {
+        const list = Array.isArray(providers) ? providers : [];
+        zoneState.allSelected = Boolean(checked) && list.length > 0;
+        zoneState.selectedIDs = new Set(zoneState.allSelected ? list.map(p => p.id) : []);
+        return zoneState;
+      }
+
+      function toggleSite(zoneState, providers, siteKey, checked) {
+        const list = Array.isArray(providers) ? providers : [];
+        const site = getGroups(list).find(s => s.key === siteKey);
+        if (!site) return zoneState;
+        const next = new Set(zoneState.allSelected ? list.map(p => p.id) : zoneState.selectedIDs);
+        for (const member of site.members) {
+          if (checked) next.add(member.id);
+          else next.delete(member.id);
+        }
+        zoneState.selectedIDs = next;
+        zoneState.allSelected = list.length > 0 && list.every(p => next.has(p.id));
+        return zoneState;
+      }
+
+      function toggleProvider(zoneState, providers, providerID, checked) {
+        const list = Array.isArray(providers) ? providers : [];
+        const next = new Set(zoneState.allSelected ? list.map(p => p.id) : zoneState.selectedIDs);
+        if (checked) next.add(providerID);
+        else next.delete(providerID);
+        zoneState.selectedIDs = next;
+        zoneState.allSelected = list.length > 0 && list.every(p => next.has(p.id));
+        return zoneState;
+      }
+
+      function selectedProviderIDs(zoneState, providers) {
+        return (providers || [])
+          .filter(p => zoneState.allSelected || zoneState.selectedIDs.has(p.id))
+          .map(p => p.id);
+      }
+
+      function autoCleanupProviderIDs(zoneState, providers) {
+        if (zoneState.allSelected) return [];
+        return selectedProviderIDs(zoneState, providers);
+      }
+
+      function reconcileZoneState(zoneState, nextProviders) {
+        const list = Array.isArray(nextProviders) ? nextProviders : [];
+        if (zoneState.allSelected) {
+          return createZoneState(list, new Set(), list.length > 0);
+        }
+        return createZoneState(list, zoneState.selectedIDs, false);
+      }
+
+      function renderOptionsHTML(providers, className, selectedIDs, allSelected) {
+        const t = deps.t;
+        const esc = deps.escapeHTML;
+        const groups = getGroups(providers);
+        const optionsHTML = groups.length
+          ? groups.map(site => {
+              const encKey = encodeURIComponent(site.key);
+              const selectedCount = site.members.filter(p => allSelected || selectedIDs.has(p.id)).length;
+              const cb = checkboxGroupState(site.members.length, selectedCount);
+              const childrenHTML = site.members.map(provider =>
+                `<label class="cleanup-provider-option"><input class="${className}" data-site-key="${esc(encKey)}" type="checkbox" value="${esc(provider.id)}" ${allSelected || selectedIDs.has(provider.id) ? 'checked' : ''}><span>${esc(provider.name)}</span></label>`
+              ).join('');
+              return `<div class="cleanup-site-group" data-site-key="${esc(encKey)}">
+                <label class="cleanup-site-head"><input class="${className}-site" data-site-key="${esc(encKey)}" type="checkbox" ${cb.checked ? 'checked' : ''}><span class="cleanup-site-name">${esc(site.name)}</span><span class="cleanup-site-count">${esc(t('config.channelCount', { count: site.members.length }))}</span></label>
+                <div class="cleanup-site-channels">${childrenHTML}</div>
+              </div>`;
+            }).join('')
+          : `<div class="cleanup-empty">${esc(t('cleanup.noProviders'))}</div>`;
+        return `<label class="cleanup-provider-option"><input class="${className}-all" type="checkbox" ${allSelected ? 'checked' : ''}><span>${esc(t('cleanup.allProviders'))}</span></label><div class="cleanup-provider-list">${optionsHTML}</div>`;
+      }
+
+      return {
+        membershipSignature,
+        siteAndProviderLabels,
+        createZoneState,
+        siteCheckboxState,
+        toggleAll,
+        toggleSite,
+        toggleProvider,
+        selectedProviderIDs,
+        autoCleanupProviderIDs,
+        reconcileZoneState,
+        renderOptionsHTML
+      };
+    }
+    // @site-grouping-helpers:end
+
     const nameCoordinator = createProviderNameCoordinator({
       isLoggedIn: () => Boolean(managementKey),
       isMutating: () => Boolean(providerMutationRunning),
@@ -2200,8 +3324,10 @@
       syncCandidatesFromState,
       localizeCandidate,
       sourceKey,
-      onCandidatesLoaded: failed => {
+      resolveOrigins: (nextCandidates, signal) => resolveCandidateOrigins(nextCandidates, { authFetch, apiPrefix: API, signal }),
+      onCandidatesLoaded: (failed, originFailed = false) => {
         sourceFailures = failed;
+        candidateOriginsFailed = Boolean(originFailed);
         renderSourceSummary();
       },
       onNamesUpdated: () => {
@@ -2410,20 +3536,33 @@
       }
     });
 
+    const sessionLoginRunner = createSessionLoginRunner({
+      emptyKeyError: () => new Error(t('error.enterManagementKey')),
+      resetCoordinators: () => {
+        nameCoordinator.resetSession();
+        checkinCoordinator.resetSession();
+        candidateOriginsLoading = false;
+        candidateOriginsFailed = false;
+      },
+      setSessionKey: (key, expiresAt) => {
+        managementKey = key;
+        activeKeyExpiresAt = expiresAt;
+      },
+      fetchState: () => authFetch(API + '/state'),
+      applyState: nextState => {
+        state = nextState;
+        checkinLogs = state.latest_checkin_logs || [];
+      },
+      loadCandidates: () => loadCandidates(),
+      onRemember: (key, expiresAt) => saveRememberedKey(key, expiresAt),
+      onClearRemember: () => clearRememberedKey(),
+      onShowApp: () => showApp(),
+      onRenderAll: () => renderAll(),
+      onSchedulePoll: () => schedulePoll()
+    });
+
     async function login(key, remember, expiresAt) {
-      if (!key) throw new Error(t('error.enterManagementKey'));
-      nameCoordinator.resetSession();
-      checkinCoordinator.resetSession();
-      managementKey = key;
-      activeKeyExpiresAt = remember ? expiresAt : undefined;
-      state = await authFetch(API + '/state');
-      checkinLogs = state.latest_checkin_logs || [];
-      await loadCandidates();
-      if (remember) saveRememberedKey(key,expiresAt);
-      else clearRememberedKey();
-      showApp();
-      renderAll();
-      schedulePoll();
+      return sessionLoginRunner.login(key, remember, expiresAt);
     }
 
     function showApp() {
@@ -2433,13 +3572,22 @@
     }
 
     function showLogin(message = '') {
+      sessionLoginRunner.invalidateSession();
       nameCoordinator.resetSession();
       checkinCoordinator.resetSession();
+      siteConfigController.resetSession();
+      siteMonitorController.resetSession();
+      cleanupMembershipSig = '';
+      el('configRows').replaceChildren();
+      el('cleanupPageContent')?.replaceChildren();
       el('checkinSiteList').replaceChildren();
       checkinLogSiteFilter = '';
       managementKey = '';
       state = null;
       candidates = [];
+      candidateOriginsLoading = false;
+      candidateOriginsFailed = false;
+      providerMutationRunning = false;
       selectedProviderID = '';
       monitorDetailMode = 'current';
       resetHistoryState();
@@ -2464,12 +3612,28 @@
       el('rememberExpiryField').classList.toggle('hidden',!el('rememberKey').checked);
     }
 
+    function configWriteBlocked() {
+      return candidateOriginsLoading || candidateOriginsFailed || candidates.some(candidate => typeof candidate.siteOrigin !== 'string' || typeof candidate.saveError !== 'string');
+    }
+
     async function loadCandidates() {
-      await nameCoordinator.loadCandidates();
+      const gen = sessionLoginRunner.currentGeneration();
+      candidateOriginsLoading = true;
+      if (state) renderProviderConfig();
+      try {
+        return await nameCoordinator.loadCandidates();
+      } finally {
+        if (sessionLoginRunner.isCurrent(gen)) {
+          candidateOriginsLoading = false;
+          if (state) renderProviderConfig();
+        }
+      }
     }
 
     function renderSourceSummary() {
-      el('sourceSummary').textContent = t('source.summary',{count:candidates.length}) + (sourceFailures ? t('source.failed',{count:sourceFailures}) : '');
+      el('sourceSummary').textContent = t('source.summary',{count:candidates.length})
+        + (sourceFailures ? t('source.failed',{count:sourceFailures}) : '')
+        + (candidateOriginsFailed ? t('source.originsFailed') : '');
     }
 
     function localizeCandidate(candidate) {
@@ -2527,10 +3691,27 @@
       candidates.forEach(candidate => {
         candidate.saved = saved.get(sourceKey(candidate)) || null;
         candidate.selected = Boolean(candidate.saved);
+        if (candidate.saved && candidate.saved.base_url === candidate.baseURL && typeof candidate.saved.site_origin === 'string') {
+          candidate.siteOrigin = candidate.saved.site_origin;
+          candidate.saveError = '';
+        }
         saved.delete(sourceKey(candidate));
       });
       for (const provider of saved.values()) {
-        candidates.push({sourceType:provider.source_type,sourceRef:provider.source_ref,name:provider.name,baseURL:provider.base_url,apiKey:'',keyHint:provider.key_hint,saved:provider,selected:true,missing:true});
+        const hasOrigin = typeof provider.site_origin === 'string';
+        candidates.push({
+          sourceType:provider.source_type,
+          sourceRef:provider.source_ref,
+          name:provider.name,
+          baseURL:provider.base_url,
+          siteOrigin:hasOrigin ? provider.site_origin : undefined,
+          saveError:hasOrigin ? '' : undefined,
+          apiKey:'',
+          keyHint:provider.key_hint,
+          saved:provider,
+          selected:true,
+          missing:true
+        });
       }
       candidates.sort((left,right) => left.name.localeCompare(right.name,language));
     }
@@ -2569,49 +3750,112 @@
       el('intervalField').classList.toggle('hidden', !el('autoRefresh').checked);
     }
 
-    function renderProviderConfig() {
-      const rows = el('configRows');
-      const proxyDrafts = new Map();
-      let focusedKey = '';
-      let selectionStart = null;
-      let selectionEnd = null;
-      rows.querySelectorAll('.provider-proxy').forEach(input => {
-        const key = input.dataset.sourceKey || '';
-        if (!key) return;
-        if (input.value) proxyDrafts.set(key, input.value);
-        if (document.activeElement === input) {
-          focusedKey = key;
-          selectionStart = input.selectionStart;
-          selectionEnd = input.selectionEnd;
+    const siteConfigController = createSiteConfigController({
+      t,
+      escapeHTML,
+      sourceLabel,
+      getLanguage: () => language,
+      getState: () => state,
+      setStateProviders: response => { if (state) state.providers = response.providers || []; },
+      getCandidates: () => candidates,
+      syncCandidatesFromState,
+      isBusy: () => providerMutationRunning || Boolean(state?.active_batch) || Boolean(state?.active_checkin),
+      setMutating: next => { providerMutationRunning = Boolean(next); },
+      isWriteBlocked: () => configWriteBlocked(),
+      getSessionGen: () => sessionLoginRunner.currentGeneration(),
+      confirm: message => window.confirm(message),
+      putProviders: payload => authFetch(API + '/providers', { method: 'PUT', body: JSON.stringify({ providers: payload }) }),
+      beforeMutation: () => nameCoordinator.beforeProvidersMutation(),
+      afterMutation: () => nameCoordinator.afterProvidersMutation(),
+      flushPendingSync: () => nameCoordinator.flushPendingSync(),
+      reloadCheckinAfterMutation: async () => {
+        const gen = sessionLoginRunner.currentGeneration();
+        const nextState = await authFetch(API + '/state');
+        if (!sessionLoginRunner.isCurrent(gen) || !state) return;
+        state.checkin_sites = nextState.checkin_sites || [];
+        state.active_checkin = nextState.active_checkin || null;
+        if (!checkinLogSiteFilter) checkinLogs = nextState.latest_checkin_logs || [];
+        renderCheckinPage();
+      },
+      onRenderView: snapshot => {
+        const rows = el('configRows');
+        if (!rows) return;
+        let focusedKey = '';
+        let selectionStart = null;
+        let selectionEnd = null;
+        if (document.activeElement && document.activeElement.classList?.contains('site-proxy')) {
+          focusedKey = document.activeElement.dataset.siteKey || '';
+          selectionStart = document.activeElement.selectionStart;
+          selectionEnd = document.activeElement.selectionEnd;
         }
-      });
-      rows.innerHTML = '';
-      el('configEmpty').classList.toggle('hidden', candidates.length > 0);
-      candidates.forEach((candidate,index) => {
-        const selected = Boolean(candidate.selected);
-        const busy = providerMutationRunning || Boolean(state.active_batch);
-        const key = encodeURIComponent(sourceKey(candidate));
-        const row = document.createElement('tr');
-        row.innerHTML = `
-          <td class="select-cell"><input class="provider-select" data-index="${index}" type="checkbox" aria-label="${escapeHTML(t('config.monitorAria',{name:candidate.name}))}" ${selected ? 'checked' : ''} ${busy ? 'disabled' : ''}></td>
-          <td><div class="provider-name">${escapeHTML(candidate.name)}</div><span class="type-tag">${escapeHTML(sourceLabel(candidate.sourceType))}${candidate.missing ? escapeHTML(t('config.missingCPA')) : ''}</span></td>
-          <td class="base-url">${escapeHTML(candidate.baseURL)}</td>
-          <td class="key-hint">${escapeHTML(candidate.keyHint)}</td>
-          <td class="proxy-cell"><div class="proxy-input-row"><input class="provider-proxy" data-index="${index}" data-source-key="${escapeHTML(key)}" type="password" autocomplete="off" placeholder="${escapeHTML(candidate.saved?.proxy_configured ? t('settings.configured',{hint:candidate.saved.proxy_hint}) : t('config.inheritProxy'))}" ${selected && !busy ? '' : 'disabled'}><button class="btn btn-small provider-proxy-save" data-index="${index}" type="button" ${selected && !busy ? '' : 'disabled'}>${escapeHTML(t('config.saveProxy'))}</button><button class="btn btn-small btn-danger provider-proxy-clear" data-index="${index}" type="button" ${selected && candidate.saved?.proxy_configured && !busy ? '' : 'disabled'}>${escapeHTML(t('config.clearDedicatedProxy'))}</button></div></td>
-          <td class="monitor-state">${selected ? `<span class="status-pill ok">${escapeHTML(t('config.monitored'))}</span>` : `<span class="status-pill">${escapeHTML(t('config.unmonitored'))}</span>`}</td>`;
-        const proxyInput = row.querySelector('.provider-proxy');
-        if (proxyInput && proxyDrafts.has(key)) proxyInput.value = proxyDrafts.get(key);
-        rows.appendChild(row);
-        if (proxyInput && focusedKey && focusedKey === key && !proxyInput.disabled) {
-          proxyInput.focus();
-          if (selectionStart !== null && selectionEnd !== null) {
-            try { proxyInput.setSelectionRange(selectionStart, selectionEnd); } catch {}
+        rows.innerHTML = snapshot.rowsHTML;
+        el('configEmpty').classList.toggle('hidden', snapshot.sites.length > 0);
+        const siteByKey = new Map(snapshot.sites.map(site => [site.key, site]));
+
+        rows.querySelectorAll('.site-select').forEach(input => {
+          const siteKey = decodeURIComponent(input.dataset.siteKey || '');
+          const site = siteByKey.get(siteKey);
+          if (site) {
+            input.checked = site.checkboxState.checked;
+            input.indeterminate = site.checkboxState.indeterminate;
           }
-        }
-      });
-      document.querySelectorAll('.provider-select').forEach(input => input.addEventListener('change', handleProviderToggle));
-      document.querySelectorAll('.provider-proxy-save').forEach(button => button.addEventListener('click', () => runAction(button, () => saveProviderProxy(Number(button.dataset.index)))));
-      document.querySelectorAll('.provider-proxy-clear').forEach(button => button.addEventListener('click', () => runAction(button, () => clearProviderProxy(Number(button.dataset.index)))));
+          input.addEventListener('change', () => {
+            const current = siteByKey.get(siteKey);
+            const nextChecked = current?.checkboxState.indeterminate ? true : Boolean(input.checked);
+            void setSiteSelection(siteKey, nextChecked);
+          });
+        });
+
+        rows.querySelectorAll('.site-expand').forEach(button => {
+          const siteKey = decodeURIComponent(button.dataset.siteKey || '');
+          button.addEventListener('click', () => siteConfigController.toggleExpand(siteKey));
+        });
+
+        rows.querySelectorAll('.site-unselect-all').forEach(button => {
+          const siteKey = decodeURIComponent(button.dataset.siteKey || '');
+          button.addEventListener('click', () => void setSiteSelection(siteKey, false));
+        });
+
+        rows.querySelectorAll('.provider-select').forEach(input => {
+          const siteKey = decodeURIComponent(input.dataset.siteKey || '');
+          const childKey = decodeURIComponent(input.dataset.sourceKey || '');
+          input.addEventListener('change', () => void setSiteSelection(siteKey, Boolean(input.checked), childKey));
+        });
+
+        rows.querySelectorAll('.site-proxy').forEach(input => {
+          const encodedKey = input.dataset.siteKey || '';
+          const siteKey = decodeURIComponent(encodedKey);
+          input.value = siteConfigController.getSiteProxyDraft(siteKey);
+          input.addEventListener('input', () => siteConfigController.setSiteProxyDraft(siteKey, input.value));
+          if (focusedKey && focusedKey === encodedKey && !input.disabled) {
+            input.focus();
+            if (selectionStart !== null && selectionEnd !== null) {
+              try { input.setSelectionRange(selectionStart, selectionEnd); } catch {}
+            }
+          }
+        });
+
+        rows.querySelectorAll('.site-proxy-save').forEach(button => {
+          const siteKey = decodeURIComponent(button.dataset.siteKey || '');
+          button.addEventListener('click', () => runAction(button, () => setSiteProxy(siteKey, false)));
+        });
+
+        rows.querySelectorAll('.site-proxy-clear').forEach(button => {
+          const siteKey = decodeURIComponent(button.dataset.siteKey || '');
+          button.addEventListener('click', () => runAction(button, () => setSiteProxy(siteKey, true)));
+        });
+      },
+      onMonitorUpdated: () => {
+        renderMonitor();
+        syncCleanupProviderLabels();
+      },
+      onToast: (msg, isErr) => toast(msg, isErr),
+      onActionError: err => handleActionError(err)
+    });
+
+    function renderProviderConfig() {
+      if (!state) return;
+      siteConfigController.render();
     }
 
     function resetHistoryState() {
@@ -2623,73 +3867,104 @@
       historyError = '';
     }
 
+    const siteMonitorController = createSiteMonitorController({
+      getState: () => state,
+      getLanguage: () => language,
+      fallbackName: () => t('site.unnamed'),
+      getSelectedProviderID: () => selectedProviderID,
+      setSelectedProviderID: id => { selectedProviderID = id; },
+      getDetailMode: () => monitorDetailMode,
+      setDetailMode: mode => { monitorDetailMode = mode; },
+      getSessionGen: () => sessionLoginRunner.currentGeneration(),
+      bumpStateVersion: () => nameCoordinator.bumpStateVersion(),
+      postRefresh: providerIDs => authFetch(API + '/refresh', { method: 'POST', body: JSON.stringify({ provider_ids: providerIDs || [] }) }),
+      loadHistory: provider => loadProviderHistory(provider),
+      onResetHistory: () => resetHistoryState(),
+      onResetScroll: () => {
+        const detailContent = el('providerDetail')?.querySelector('.provider-detail-content');
+        if (detailContent) detailContent.scrollTop = 0;
+      },
+      onRender: () => {
+        if (!state) return;
+        renderMonitor();
+        renderBatch();
+        renderProviderConfig();
+      },
+      onToast: () => toast(t('message.refreshStarted')),
+      onSchedulePoll: () => schedulePoll()
+    });
+
     function monitorProvider() {
       return (state?.providers || []).find(provider => provider.id === selectedProviderID) || null;
     }
 
-    function ensureSelectedProvider(providers) {
-      if (providers.some(provider => provider.id === selectedProviderID)) return false;
-      const nextProviderID = providers[0]?.id || '';
-      if (nextProviderID === selectedProviderID) return false;
-      selectedProviderID = nextProviderID;
-      monitorDetailMode = 'current';
-      resetHistoryState();
-      return true;
+    function siteBalanceView(summary) {
+      if (!summary?.hasSnapshots) return { text: t('balance.notRefreshed'), className: 'unknown' };
+      if (!summary.snapshot) return { text: t('balance.noValidBalance'), className: 'error' };
+      return balanceView(summary.snapshot);
+    }
+
+    function selectMonitorSite(siteKey) {
+      return siteMonitorController.selectMonitorSite(siteKey);
     }
 
     function selectMonitorProvider(providerID) {
-      if (!providerID || providerID === selectedProviderID) return;
-      const loadHistory = monitorDetailMode === 'history';
-      const detailContent = el('providerDetail').querySelector('.provider-detail-content');
-      if (detailContent) detailContent.scrollTop = 0;
-      selectedProviderID = providerID;
-      resetHistoryState();
-      renderMonitor();
-      if (loadHistory) loadProviderHistory(monitorProvider());
+      return siteMonitorController.selectMonitorProvider(providerID);
+    }
+
+    async function refreshSite(siteKey) {
+      return siteMonitorController.refreshSite(siteKey);
     }
 
     function renderMonitor() {
       const providers = state.providers || [];
-      const selectionChanged = ensureSelectedProvider(providers);
+      const sites = siteMonitorController.getSites();
+      const selectionChanged = siteMonitorController.ensureSelection(sites);
       const hasProviders = providers.length > 0;
-      el('monitorSummary').textContent = t('monitor.summary',{count:providers.length});
+      const refreshing = siteMonitorController.isRefreshing() || Boolean(state.active_batch);
+      el('monitorSummary').textContent = t('monitor.siteSummary',{sites:sites.length,providers:providers.length});
       el('monitorWorkspace').classList.toggle('hidden',!hasProviders);
       el('monitorEmpty').classList.toggle('hidden',hasProviders);
-      el('refreshAll').disabled = !hasProviders || Boolean(state.active_batch);
-      const filterText = providerFilter.trim().toLocaleLowerCase(language);
-      const visibleProviders = filterText ? providers.filter(provider => [provider.name,provider.base_url,sourceLabel(provider.source_type)].some(value => String(value || '').toLocaleLowerCase(language).includes(filterText))) : providers;
-      el('providerRailCount').textContent = visibleProviders.length === providers.length ? formatNumber(providers.length,0) : `${formatNumber(visibleProviders.length,0)}/${formatNumber(providers.length,0)}`;
+      el('refreshAll').disabled = !hasProviders || refreshing;
+      const visibleSites = filterMonitorSites(sites, providerFilter, language, sourceLabel);
+      el('providerRailCount').textContent = visibleSites.length === sites.length ? formatNumber(sites.length,0) : `${formatNumber(visibleSites.length,0)}/${formatNumber(sites.length,0)}`;
       const rail = el('providerRailList');
       const railScrollTop = selectionChanged ? 0 : rail.scrollTop;
-      rail.innerHTML = visibleProviders.length ? visibleProviders.map(provider => providerRailItemHTML(provider)).join('') : `<div class="provider-rail-empty">${escapeHTML(t('monitor.noMatches'))}</div>`;
+      rail.innerHTML = visibleSites.length ? visibleSites.map(site => siteRailItemHTML(site, refreshing)).join('') : `<div class="provider-rail-empty">${escapeHTML(t('monitor.noMatches'))}</div>`;
       rail.scrollTop = railScrollTop;
       const selector = el('providerSelect');
-      selector.innerHTML = providers.map(provider => `<option value="${escapeHTML(provider.id)}">${escapeHTML(provider.name)}</option>`).join('');
-      selector.value = selectedProviderID;
+      selector.innerHTML = sites.map(site => `<option value="${escapeHTML(encodeURIComponent(site.key))}">${escapeHTML(site.name)} (${site.members.length})</option>`).join('');
+      const selectedSiteKey = siteMonitorController.getSelectedSiteKey();
+      selector.value = selectedSiteKey ? encodeURIComponent(selectedSiteKey) : '';
       selector.disabled = !hasProviders;
-      el('providerMobileRefresh').disabled = !hasProviders || Boolean(state.active_batch);
+      el('providerMobileRefresh').disabled = !hasProviders || !selectedSiteKey || refreshing;
       if (selectionChanged) {
         const detailContent = el('providerDetail').querySelector('.provider-detail-content');
         if (detailContent) detailContent.scrollTop = 0;
       }
-      renderSelectedProvider(monitorProvider());
-      rail.querySelectorAll('.provider-rail-select').forEach(button => button.addEventListener('click',() => selectMonitorProvider(button.dataset.providerId)));
-      rail.querySelectorAll('.provider-rail-refresh').forEach(button => button.addEventListener('click',() => runAction(button,() => refreshProviders([button.dataset.providerId]))));
+      const currentProvider = monitorProvider();
+      renderSelectedProvider(currentProvider);
+      if (monitorDetailMode === 'history' && currentProvider) {
+        siteMonitorController.syncHistoryForCurrent();
+      }
+      rail.querySelectorAll('.provider-rail-select').forEach(button => button.addEventListener('click',() => selectMonitorSite(decodeURIComponent(button.dataset.siteKey || ''))));
+      rail.querySelectorAll('.provider-rail-refresh').forEach(button => button.addEventListener('click',() => runAction(button,() => refreshSite(decodeURIComponent(button.dataset.siteKey || '')))));
     }
 
-    function providerRailItemHTML(provider) {
-      const latest = provider.latest;
-      const balance = balanceView(latest);
-      const selected = provider.id === selectedProviderID;
-      const disabled = state.active_batch ? 'disabled' : '';
-      const updated = latest ? t('monitor.updated',{time:formatTime(latest.observed_at)}) : t('monitor.neverRefreshed');
+    function siteRailItemHTML(site, refreshing) {
+      const summary = siteBalanceSummary(site);
+      const balance = siteBalanceView(summary);
+      const selected = site.key === siteMonitorController.getSelectedSiteKey();
+      const disabled = refreshing ? 'disabled' : '';
+      const updated = summary.observedAt ? t('monitor.updated',{time:formatTime(summary.observedAt)}) : t('monitor.neverRefreshed');
+      const encKey = encodeURIComponent(site.key);
       return `<div class="provider-rail-item${selected ? ' selected' : ''}">
-        <button class="provider-rail-select" data-provider-id="${escapeHTML(provider.id)}" type="button" aria-current="${selected}">
-          <span class="provider-rail-primary"><span class="provider-rail-name">${escapeHTML(provider.name)}</span><span class="provider-rail-balance balance ${balance.className}" title="${escapeHTML(balance.text)}">${escapeHTML(balance.text)}</span></span>
-          <span class="provider-rail-url" title="${escapeHTML(provider.base_url)}">${escapeHTML(provider.base_url)}</span>
+        <button class="provider-rail-select" data-site-key="${escapeHTML(encKey)}" type="button" aria-current="${selected}">
+          <span class="provider-rail-primary"><span class="provider-rail-name">${escapeHTML(site.name)}</span><span class="provider-rail-balance balance ${balance.className}" title="${escapeHTML(balance.text)}">${escapeHTML(balance.text)}</span></span>
+          <span class="provider-rail-meta"><span class="provider-rail-url" title="${escapeHTML(site.domain)}">${escapeHTML(site.domain)}</span><span class="provider-rail-channels">${escapeHTML(t('config.channelCount',{count:site.members.length}))}</span></span>
           <span class="provider-rail-updated">${escapeHTML(updated)}</span>
         </button>
-        <button class="btn btn-small provider-rail-refresh" data-provider-id="${escapeHTML(provider.id)}" type="button" aria-label="${escapeHTML(t('monitor.refreshProvider',{name:provider.name}))}" title="${escapeHTML(t('monitor.refreshProvider',{name:provider.name}))}" ${disabled}>${escapeHTML(t('common.refresh'))}</button>
+        <button class="btn btn-small provider-rail-refresh" data-site-key="${escapeHTML(encKey)}" type="button" aria-label="${escapeHTML(t('monitor.refreshProvider',{name:site.name}))}" title="${escapeHTML(t('monitor.refreshProvider',{name:site.name}))}" ${disabled}>${escapeHTML(t('common.refresh'))}</button>
       </div>`;
     }
 
@@ -2700,28 +3975,46 @@
         container.innerHTML = '';
         return;
       }
-      const latest = provider.latest;
-      const balance = balanceView(latest);
-      const statusKey = latest ? latest.success ? 'common.success' : 'common.failure' : 'monitor.neverRefreshed';
-      const statusClass = latest ? latest.success ? 'ok' : 'error' : '';
+      const sites = siteMonitorController.getSites();
+      const site = sites.find(s => s.members.some(m => m.id === provider.id)) || {
+        key: '',
+        name: provider.name,
+        domain: provider.base_url,
+        members: [provider]
+      };
+      const summary = siteBalanceSummary(site);
+      const siteBal = siteBalanceView(summary);
+      const siteStatusKey = summary.hasSnapshots ? (summary.snapshot ? 'common.success' : 'common.failure') : 'monitor.neverRefreshed';
+      const siteStatusClass = summary.hasSnapshots ? (summary.snapshot ? 'ok' : 'error') : '';
       const current = monitorDetailMode === 'current';
       const history = monitorDetailMode === 'history';
+      const channelTabsHTML = site.members.map(member => {
+        const active = member.id === provider.id;
+        const memberBal = balanceView(member.latest);
+        const rateText = formatMultiplier(member.latest?.billing?.effective_rate_multiplier);
+        return `<button class="site-channel-tab" data-provider-id="${escapeHTML(member.id)}" type="button" role="tab" aria-selected="${active}">
+          <span>${escapeHTML(member.name)}</span>
+          <span class="site-channel-tab-meta"><span class="balance ${memberBal.className}">${escapeHTML(memberBal.text)}</span><span class="site-channel-tab-rate">${escapeHTML(rateText)}</span></span>
+        </button>`;
+      }).join('');
       container.innerHTML = `<div class="provider-detail-head">
-        <div><h3 class="provider-detail-title">${escapeHTML(provider.name)}</h3><div class="provider-detail-subtitle"><span>${escapeHTML(sourceLabel(provider.source_type))}</span><span class="base-url" title="${escapeHTML(provider.base_url)}">${escapeHTML(provider.base_url)}</span></div><div class="provider-detail-meta"><span class="key-hint">Key ${escapeHTML(provider.key_hint)}</span>${provider.proxy_configured ? `<span>${escapeHTML(t('config.dedicatedProxy',{hint:provider.proxy_hint}))}</span>` : ''}</div></div>
-        <div class="provider-detail-balance"><span class="provider-detail-balance-label">${escapeHTML(t('summary.remaining'))}</span><span class="balance ${balance.className}">${escapeHTML(balance.text)}</span><div class="provider-detail-status-row"><span class="status-pill ${statusClass}">${escapeHTML(t(statusKey))}</span><span class="provider-detail-updated">${latest ? escapeHTML(t('monitor.updated',{time:formatTime(latest.observed_at)})) : escapeHTML(t('monitor.neverRefreshed'))}</span></div></div>
+        <div><h3 class="provider-detail-title">${escapeHTML(site.name)}</h3><div class="provider-detail-subtitle"><span class="base-url" title="${escapeHTML(site.domain)}">${escapeHTML(site.domain)}</span><span class="site-count-tag">${escapeHTML(t('config.channelCount',{count:site.members.length}))}</span><span>${escapeHTML(sourceLabel(provider.source_type))}</span><span class="base-url" title="${escapeHTML(provider.base_url)}">${escapeHTML(provider.base_url)}</span></div><div class="provider-detail-meta"><span class="key-hint">Key ${escapeHTML(provider.key_hint)}</span>${provider.proxy_configured ? `<span>${escapeHTML(t('config.dedicatedProxy',{hint:provider.proxy_hint}))}</span>` : ''}</div></div>
+        <div class="provider-detail-balance"><span class="provider-detail-balance-label">${escapeHTML(t('monitor.representativeBalance'))}</span><span class="balance ${siteBal.className}">${escapeHTML(siteBal.text)}</span><div class="provider-detail-status-row"><span class="status-pill ${siteStatusClass}">${escapeHTML(t(siteStatusKey))}</span><span class="provider-detail-updated">${summary.observedAt ? escapeHTML(t('monitor.updated',{time:formatTime(summary.observedAt)})) : escapeHTML(t('monitor.neverRefreshed'))}</span></div></div>
       </div>
+      <div class="site-channel-tabs" role="tablist" aria-label="${escapeHTML(t('monitor.channelsTabLabel'))}">${channelTabsHTML}</div>
       <div class="detail-view-tabs" role="tablist" aria-label="${escapeHTML(provider.name)}">
         <button class="detail-view-tab" data-mode="current" type="button" role="tab" aria-selected="${current}">${escapeHTML(t('monitor.current'))}</button>
         <button class="detail-view-tab" data-mode="history" type="button" role="tab" aria-selected="${history}">${escapeHTML(t('history.title'))}</button>
       </div>
       <div class="provider-detail-content">${current ? currentProviderHTML(provider) : historyPanelHTML(provider)}</div>`;
       container.querySelector('.provider-detail-content').scrollTop = detailScrollTop;
+      container.querySelectorAll('.site-channel-tab').forEach(button => button.addEventListener('click',() => selectMonitorProvider(button.dataset.providerId)));
       container.querySelectorAll('.detail-view-tab').forEach(button => button.addEventListener('click',() => setMonitorDetailMode(button.dataset.mode)));
       container.querySelectorAll('.history-show').forEach(button => button.addEventListener('click',() => {
         historyIndex = Number(button.dataset.index);
         renderSelectedProvider(provider);
       }));
-      container.querySelector('.history-retry')?.addEventListener('click',() => loadProviderHistory(provider));
+      container.querySelector('.history-retry')?.addEventListener('click',() => siteMonitorController.syncHistoryForCurrent(true));
     }
 
     function currentProviderHTML(provider) {
@@ -2731,9 +4024,68 @@
       return retryHTML + (latest ? snapshotDetailsHTML(latest,snapshotDetails(latest)) : `<div class="detail-section muted">${escapeHTML(t('monitor.noData'))}</div>`);
     }
 
+    const siteCleanupController = createSiteCleanupController({
+      t,
+      escapeHTML,
+      getLanguage: () => language
+    });
+    let cleanupMembershipSig = '';
+
     function cleanupProviderOptionsHTML(providers, className, selectedIDs, allSelected) {
-      const options = providers.length ? providers.map(provider => `<label class="cleanup-provider-option"><input class="${className}" type="checkbox" value="${escapeHTML(provider.id)}" ${allSelected || selectedIDs.has(provider.id) ? 'checked' : ''}><span>${escapeHTML(provider.name)}</span></label>`).join('') : `<div class="cleanup-empty">${escapeHTML(t('cleanup.noProviders'))}</div>`;
-      return `<label class="cleanup-provider-option"><input class="${className}-all" type="checkbox" ${allSelected ? 'checked' : ''}><span>${escapeHTML(t('cleanup.allProviders'))}</span></label><div class="cleanup-provider-list">${options}</div>`;
+      return siteCleanupController.renderOptionsHTML(providers, className, selectedIDs, allSelected);
+    }
+
+    function bindCleanupSelectionZone(zoneRoot, className) {
+      if (!zoneRoot) return;
+      const all = zoneRoot.querySelector(`.${className}-all`);
+      const siteInputs = [...zoneRoot.querySelectorAll(`.${className}-site`)];
+      const childInputs = [...zoneRoot.querySelectorAll(`.${className}`)];
+
+      const syncSiteCheckboxes = () => {
+        for (const siteInput of siteInputs) {
+          const encKey = siteInput.dataset.siteKey || '';
+          const members = childInputs.filter(item => (item.dataset.siteKey || '') === encKey);
+          const selectedCount = members.filter(item => item.checked).length;
+          const cb = checkboxGroupState(members.length, selectedCount);
+          siteInput.checked = cb.checked;
+          siteInput.indeterminate = cb.indeterminate;
+        }
+      };
+
+      const syncAllCheckbox = () => {
+        if (all) all.checked = childInputs.length > 0 && childInputs.every(item => item.checked);
+      };
+
+      syncSiteCheckboxes();
+
+      all?.addEventListener('change', event => {
+        const checked = Boolean(event.currentTarget.checked);
+        childInputs.forEach(input => { input.checked = checked; });
+        siteInputs.forEach(siteInput => {
+          siteInput.checked = checked;
+          siteInput.indeterminate = false;
+        });
+      });
+
+      siteInputs.forEach(siteInput => {
+        siteInput.addEventListener('change', () => {
+          const encKey = siteInput.dataset.siteKey || '';
+          const members = childInputs.filter(item => (item.dataset.siteKey || '') === encKey);
+          const allMembersChecked = members.length > 0 && members.every(item => item.checked);
+          const nextChecked = siteInput.indeterminate ? true : !allMembersChecked && siteInput.checked;
+          members.forEach(item => { item.checked = nextChecked; });
+          siteInput.checked = nextChecked;
+          siteInput.indeterminate = false;
+          syncAllCheckbox();
+        });
+      });
+
+      childInputs.forEach(input => {
+        input.addEventListener('change', () => {
+          syncSiteCheckboxes();
+          syncAllCheckbox();
+        });
+      });
     }
 
     function cleanupPageHTML() {
@@ -2764,9 +4116,33 @@
     function syncCleanupProviderLabels() {
       const container = el('cleanupPageContent');
       if (!container || !state?.providers) return;
-      const nameByID = new Map(state.providers.map(provider => [provider.id, provider.name]));
+      const providers = state.providers;
+      const nextSig = siteCleanupController.membershipSignature(providers);
+      if (nextSig !== cleanupMembershipSig) {
+        cleanupMembershipSig = nextSig;
+        for (const [selector, className] of [
+          ['.cleanup-manual-provider-list', 'cleanup-manual-provider'],
+          ['.cleanup-auto-provider-list', 'cleanup-auto-provider']
+        ]) {
+          const groupRoot = container.querySelector(selector);
+          if (!groupRoot) continue;
+          const prevAll = Boolean(groupRoot.querySelector(`.${className}-all`)?.checked);
+          const prevSelected = new Set([...groupRoot.querySelectorAll(`.${className}:checked`)].map(input => input.value));
+          const reconciled = siteCleanupController.reconcileZoneState({ selectedIDs: prevSelected, allSelected: prevAll }, providers);
+          groupRoot.innerHTML = `<div class="cleanup-provider-heading">${escapeHTML(t('cleanup.providers'))}</div>${cleanupProviderOptionsHTML(providers, className, reconciled.selectedIDs, reconciled.allSelected)}`;
+          bindCleanupSelectionZone(groupRoot, className);
+        }
+        return;
+      }
+      const { siteNameByKey, providerNameByID } = siteCleanupController.siteAndProviderLabels(providers);
+      container.querySelectorAll('.cleanup-site-group').forEach(groupEl => {
+        const siteKey = decodeURIComponent(groupEl.dataset.siteKey || '');
+        const nextSiteName = siteNameByKey.get(siteKey);
+        const siteNameEl = groupEl.querySelector('.cleanup-site-name');
+        if (nextSiteName && siteNameEl) siteNameEl.textContent = nextSiteName;
+      });
       container.querySelectorAll('.cleanup-manual-provider, .cleanup-auto-provider').forEach(input => {
-        const nextName = nameByID.get(input.value);
+        const nextName = providerNameByID.get(input.value);
         const labelSpan = input.nextElementSibling;
         if (nextName && labelSpan) labelSpan.textContent = nextName;
       });
@@ -2774,17 +4150,12 @@
 
     function renderCleanupPage() {
       const container = el('cleanupPageContent');
+      cleanupMembershipSig = siteCleanupController.membershipSignature(state?.providers || []);
       container.innerHTML = cleanupPageHTML();
       container.querySelector('.cleanup-now')?.addEventListener('click',event => runAction(event.currentTarget,cleanupNow));
       container.querySelector('.cleanup-save')?.addEventListener('click',event => runAction(event.currentTarget,saveCleanupSettings));
-      for (const className of ['cleanup-manual-provider','cleanup-auto-provider']) {
-        const all = container.querySelector(`.${className}-all`);
-        const inputs = [...container.querySelectorAll(`.${className}`)];
-        all?.addEventListener('change',event => inputs.forEach(input => { input.checked = event.currentTarget.checked; }));
-        inputs.forEach(input => input.addEventListener('change',() => {
-          if (all) all.checked = inputs.length > 0 && inputs.every(item => item.checked);
-        }));
-      }
+      bindCleanupSelectionZone(container.querySelector('.cleanup-manual-provider-list'), 'cleanup-manual-provider');
+      bindCleanupSelectionZone(container.querySelector('.cleanup-auto-provider-list'), 'cleanup-auto-provider');
       const syncMode = () => {
         const mode = container.querySelector('input[name="cleanupMode"]:checked')?.value || 'days';
         el('cleanupDays').disabled = mode !== 'days';
@@ -2845,7 +4216,7 @@
       monitorDetailMode = mode;
       const provider = monitorProvider();
       if (mode === 'history' && provider && (!historyProvider || historyProvider.id !== provider.id || historyError)) {
-        loadProviderHistory(provider);
+        siteMonitorController.syncHistoryForCurrent(true);
         return;
       }
       renderSelectedProvider(provider);
@@ -3054,102 +4425,29 @@
       toast(t('message.globalProxyCleared'));
     }
 
-    function selectedProviderPayloads(proxyOverrides = new Map()) {
-      return candidates.filter(candidate => candidate.selected).map(candidate => {
-        const payload = {source_type:candidate.sourceType,source_ref:candidate.sourceRef,name:candidate.name,base_url:candidate.baseURL};
-        if (candidate.saved) payload.id = candidate.saved.id;
-        if (candidate.apiKey) payload.api_key = candidate.apiKey;
-        const key = sourceKey(candidate);
-        if (proxyOverrides.has(key)) payload.proxy_url = proxyOverrides.get(key);
-        return payload;
-      });
+    function selectedProviderPayloads(proxyOverrides = new Map(), selectionOverrides = new Map()) {
+      return siteConfigController.selectedProviderPayloads(proxyOverrides, selectionOverrides);
     }
 
-    async function persistSelectedProviders(proxyOverrides = new Map()) {
-      nameCoordinator.beforeProvidersMutation();
-      const response = await authFetch(API + '/providers',{method:'PUT',body:JSON.stringify({providers:selectedProviderPayloads(proxyOverrides)})});
-      state.providers = response.providers || [];
-      syncCandidatesFromState();
-      nameCoordinator.afterProvidersMutation();
-      renderProviderConfig();
-      renderMonitor();
-      try {
-        const nextState = await authFetch(API + '/state');
-        state.checkin_sites = nextState.checkin_sites || [];
-        state.active_checkin = nextState.active_checkin || null;
-        if (!checkinLogSiteFilter) checkinLogs = nextState.latest_checkin_logs || [];
-        renderCheckinPage();
-      } catch {}
+    async function persistSelectedProviders(proxyOverrides = new Map(), selectionOverrides = new Map(), onCommitted) {
+      return siteConfigController.persistSelectedProviders(proxyOverrides, selectionOverrides, onCommitted);
     }
 
-    async function handleProviderToggle(event) {
-      const input = event.currentTarget;
-      const index = Number(input.dataset.index);
-      const candidate = candidates[index];
-      const previous = candidate.selected;
-      if (previous && !input.checked && !window.confirm(t('confirm.removeProvider',{name:candidate.name}))) {
-        input.checked = true;
-        return;
-      }
-      candidate.selected = input.checked;
-      providerMutationRunning = true;
-      renderProviderConfig();
-      try {
-        await persistSelectedProviders();
-        toast(t(candidate.selected ? 'message.providerAdded' : 'message.providerRemoved',{name:candidate.name}));
-      } catch (error) {
-        candidate.selected = previous;
-        handleActionError(error);
-      } finally {
-        providerMutationRunning = false;
-        renderProviderConfig();
-        nameCoordinator.flushPendingSync();
-      }
+    async function setSiteSelection(siteKey, nextChecked, childSourceKey) {
+      return siteConfigController.setSiteSelection(siteKey, nextChecked, childSourceKey);
     }
 
-    async function saveProviderProxy(index) {
-      const candidate = candidates[index];
-      const input = document.querySelector(`.provider-proxy[data-index="${index}"]`);
-      const proxy = input?.value.trim() || '';
-      if (!proxy) throw new Error(t('error.enterDedicatedProxy'));
-      providerMutationRunning = true;
-      renderProviderConfig();
-      try {
-        await persistSelectedProviders(new Map([[sourceKey(candidate),proxy]]));
-        toast(t('message.dedicatedProxySaved',{name:candidate.name}));
-      } finally {
-        providerMutationRunning = false;
-        renderProviderConfig();
-        nameCoordinator.flushPendingSync();
-      }
-    }
-
-    async function clearProviderProxy(index) {
-      const candidate = candidates[index];
-      providerMutationRunning = true;
-      renderProviderConfig();
-      try {
-        await persistSelectedProviders(new Map([[sourceKey(candidate),'']]));
-        toast(t('message.dedicatedProxyCleared',{name:candidate.name}));
-      } finally {
-        providerMutationRunning = false;
-        renderProviderConfig();
-        nameCoordinator.flushPendingSync();
-      }
+    async function setSiteProxy(siteKey, clear) {
+      return siteConfigController.setSiteProxy(siteKey, clear);
     }
 
     async function refreshProviders(providerIDs) {
-      const batch = await authFetch(API + '/refresh',{method:'POST',body:JSON.stringify({provider_ids:providerIDs || []})});
-      state.active_batch = batch;
-      renderMonitor();
-      renderBatch();
-      renderProviderConfig();
-      toast(t('message.refreshStarted'));
-      schedulePoll();
+      return siteMonitorController.refreshProviders(providerIDs);
     }
 
     async function reloadState(renderConfig = false) {
       const batchWasActive = Boolean(state.active_batch);
+      const checkinWasActive = Boolean(state.active_checkin);
       const reqVersion = nameCoordinator.captureStateVersion();
       const nextState = await authFetch(API + '/state');
       if (!nameCoordinator.applyPolledState(nextState, reqVersion)) return;
@@ -3159,13 +4457,14 @@
       el('version').textContent = 'v' + state.version;
       el('dataDir').textContent = t('footer.dataDir',{path:state.data_dir});
       renderMonitor();
+      syncCleanupProviderLabels();
       renderBatch();
       if (renderConfig) {
         renderSettings();
         renderCheckinSettings();
       }
       renderCheckinPage();
-      if (renderConfig || batchWasActive !== Boolean(state.active_batch)) renderProviderConfig();
+      if (renderConfig || batchWasActive !== Boolean(state.active_batch) || checkinWasActive !== Boolean(state.active_checkin)) renderProviderConfig();
     }
 
     async function reloadEverything() {
@@ -3517,31 +4816,42 @@
     }
 
     async function runAction(button,action) {
+      const gen = sessionLoginRunner.currentGeneration();
       button.disabled = true;
       try { await action(); }
-      catch (error) { handleActionError(error); }
+      catch (error) {
+        if (!sessionLoginRunner.isCurrent(gen)) return;
+        handleActionError(error);
+      }
       finally {
-        if (!button.isConnected) return;
+        if (!sessionLoginRunner.isCurrent(gen) || !button.isConnected) return;
         button.disabled = false;
-        if (button.id === 'refreshAll') button.disabled = !state?.providers?.length || Boolean(state?.active_batch);
+        if (button.id === 'refreshAll') button.disabled = !state?.providers?.length || Boolean(state?.active_batch) || siteMonitorController.isRefreshing();
+        if (button.id === 'providerMobileRefresh') button.disabled = !state?.providers?.length || !siteMonitorController.getSelectedSiteKey() || Boolean(state?.active_batch) || siteMonitorController.isRefreshing();
         if (button.id === 'clearGlobalProxy') button.disabled = !state?.settings?.global_proxy_configured;
         if (button.id === 'checkinRunAll') button.disabled = Boolean(state?.active_checkin) || !(state?.checkin_sites || []).some(s => s.enabled && s.token_configured);
       }
     }
 
+    let loginSubmitSeq = 0;
     el('loginForm').addEventListener('submit',async event => {
       event.preventDefault();
+      const seq = ++loginSubmitSeq;
       const key = el('managementKey').value;
       el('loginButton').disabled = true;
       el('loginMessage').textContent = '';
       try {
         const remember = el('rememberKey').checked;
-        await login(key,remember,remember ? selectedKeyExpiresAt() : undefined);
-        el('managementKey').value = '';
+        const result = await login(key,remember,remember ? selectedKeyExpiresAt() : undefined);
+        if (!result?.aborted && seq === loginSubmitSeq) el('managementKey').value = '';
       } catch (error) {
+        if (seq !== loginSubmitSeq) return;
         managementKey = '';
+        if (error.status === 401 || error.status === 403) clearRememberedKey();
         el('loginMessage').textContent = error.message || t('error.managementKeyGeneric');
-      } finally { el('loginButton').disabled = false; }
+      } finally {
+        if (seq === loginSubmitSeq) el('loginButton').disabled = false;
+      }
     });
     el('logoutButton').addEventListener('click',logout);
     el('rememberKey').addEventListener('change',toggleRememberExpiryField);
@@ -3566,10 +4876,10 @@
       providerFilter = event.currentTarget.value;
       renderMonitor();
     });
-    el('providerSelect').addEventListener('change',event => selectMonitorProvider(event.currentTarget.value));
+    el('providerSelect').addEventListener('change',event => selectMonitorSite(decodeURIComponent(event.currentTarget.value || '')));
     el('providerMobileRefresh').addEventListener('click',event => {
-      const provider = monitorProvider();
-      if (provider) runAction(event.currentTarget,() => refreshProviders([provider.id]));
+      const siteKey = siteMonitorController.getSelectedSiteKey();
+      if (siteKey) runAction(event.currentTarget,() => refreshSite(siteKey));
     });
 
     (async () => {
