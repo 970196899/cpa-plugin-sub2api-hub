@@ -138,7 +138,7 @@ Go 1.26+, CGO, a C compiler for the target platform, and **Node.js 24+** (for fr
 make test
 make vet
 make build
-make package VERSION=0.3.3.3
+make package VERSION=0.3.3.4
 ```
 
 Release archives contain one dynamic library at the zip root and a matching SHA-256 file. Tags matching `v*` trigger GitHub Actions builds for Linux, macOS, Windows, and FreeBSD, followed by a GitHub Release.

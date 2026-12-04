@@ -785,6 +785,59 @@ func TestStoreCheckinLogsBoundedAt500(t *testing.T) {
 	}
 }
 
+func TestStoreCheckinZZPersistenceAndProtocolMode(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), dataDirectory)
+	storage, err := openStore(dataDir)
+	if err != nil {
+		t.Fatalf("openStore() error = %v", err)
+	}
+	defer func() { _ = storage.close() }()
+
+	if _, err := storage.replaceProviders(ctx, []ProviderInput{
+		{SourceType: "codex-api-key", SourceRef: "zz-r1", Name: "ZZHub", BaseURL: "https://zz.example.com/v1", APIKey: "sk-zz"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := storage.checkinSiteViews(ctx)
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("sites = %+v, %v", sites, err)
+	}
+	siteID := sites[0].ID
+	mode := checkinProtocolZZ
+	updated, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: siteID, ProtocolMode: &mode})
+	if err != nil || updated.ProtocolMode != checkinProtocolZZ {
+		t.Fatalf("updateCheckinSite(zz) = %+v, %v", updated, err)
+	}
+
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	if err := storage.recordCheckinResult(ctx, "batch-zz-1", "manual", CheckinResult{
+		SiteID:           siteID,
+		Protocol:         checkinProtocolZZ,
+		DetectedProtocol: checkinProtocolZZ,
+		Status:           checkinStatusFailed,
+		Message:          "zz_inactive",
+		Error:            "",
+		ObservedAt:       now,
+	}); err != nil {
+		t.Fatalf("recordCheckinResult(zz) error = %v", err)
+	}
+	views, err := storage.checkinSiteViews(ctx)
+	if err != nil || len(views) != 1 {
+		t.Fatalf("checkinSiteViews() = %+v, %v", views, err)
+	}
+	if views[0].DetectedProtocol != checkinProtocolZZ || views[0].LastStatus != checkinStatusFailed || views[0].LastMessage != "zz_inactive" {
+		t.Fatalf("persisted zz site view = %+v", views[0])
+	}
+	logs, err := storage.checkinLogs(ctx, siteID, 5, 0)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("checkinLogs() = %+v, %v", logs, err)
+	}
+	if logs[0].Protocol != checkinProtocolZZ || logs[0].Status != checkinStatusFailed || logs[0].Message != "zz_inactive" || logs[0].Error != "" {
+		t.Fatalf("persisted zz log = %+v", logs[0])
+	}
+}
+
 func assertFilesDoNotContain(t *testing.T, directory string, secrets []string) {
 	t.Helper()
 	entries, err := os.ReadDir(directory)

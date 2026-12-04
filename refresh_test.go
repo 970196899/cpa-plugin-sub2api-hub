@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -400,8 +402,12 @@ func TestCheckinSettingsValidationAndTimezoneFallback(t *testing.T) {
 	}
 
 	var manyTimes []string
-	for i:=0;i<25;i++ { manyTimes = append(manyTimes,fmt.Sprintf("08:%02d",30+i)) }
-	if result,err := app.updateSettings(t.Context(),SettingsUpdate{CheckinScheduleTimes:&manyTimes}); err!=nil || len(result.CheckinScheduleTimes)!=25 { t.Fatalf("25 valid times: got %d, error=%v",len(result.CheckinScheduleTimes),err) }
+	for i := 0; i < 25; i++ {
+		manyTimes = append(manyTimes, fmt.Sprintf("08:%02d", 30+i))
+	}
+	if result, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinScheduleTimes: &manyTimes}); err != nil || len(result.CheckinScheduleTimes) != 25 {
+		t.Fatalf("25 valid times: got %d, error=%v", len(result.CheckinScheduleTimes), err)
+	}
 	rawTimes := []string{"12:05", "08:30", "08:30"}
 	autoCheckin := true
 	settings, err := app.updateSettings(context.Background(), SettingsUpdate{
@@ -1083,5 +1089,124 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 			t.Fatalf("close() with active retry timer error = %v", err)
 		}
 		closed = true
+	})
+
+	t.Run("zz batch counts semantic failures without balance refresh and persists zz protocol", func(t *testing.T) {
+		var getBody atomic.Value
+		var postBody atomic.Value
+		getBody.Store(`{"today":false,"enabled":true,"full":false}`)
+		postBody.Store(`{"result":"inactive","reward":0.75}`)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/support/api/checkin" && r.Method == http.MethodGet {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(getBody.Load().(string)))
+				return
+			}
+			if r.URL.Path == "/support/api/checkin" && r.Method == http.MethodPost {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(postBody.Load().(string)))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		prober := &testProber{}
+		clock := &testClock{now: time.Date(2026, 12, 4, 8, 30, 0, 0, time.UTC)}
+		app := newTestApplicationWithDeps(t, prober, sub2APICheckinExecutor{}, clock.Now)
+		views, err := app.replaceProviders(ctx, []ProviderInput{
+			{SourceType: "codex-api-key", SourceRef: "zz1", Name: "ZZSite", BaseURL: srv.URL + "/v1", APIKey: "sk-zz-1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sites, _ := app.store.checkinSiteViews(ctx)
+		if len(sites) != 1 {
+			t.Fatalf("sites = %+v, want 1", sites)
+		}
+		siteID := sites[0].ID
+		tok := "tok-zz-batch"
+		en := true
+		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: siteID, Enabled: &en, Token: &tok}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Semantic failures count as failed and do not refresh balance.
+		failureSteps := []struct {
+			name    string
+			get     string
+			post    string
+			wantMsg string
+		}{
+			{name: "paused", get: `{"today":false,"enabled":false}`, post: `{}`, wantMsg: "zz_checkin_paused"},
+			{name: "full", get: `{"today":false,"enabled":true,"full":true}`, post: `{}`, wantMsg: "zz_quota_full"},
+			{name: "inactive", get: `{"today":false,"enabled":true,"full":false}`, post: `{"result":"inactive","reward":0.75}`, wantMsg: "zz_inactive"},
+			{name: "failed_result", get: `{"today":false,"enabled":true,"full":false}`, post: `{"result":"failed","reward":0.75}`, wantMsg: "zz_result_failed"},
+		}
+		for _, step := range failureSteps {
+			getBody.Store(step.get)
+			postBody.Store(step.post)
+			clock.Set(clock.Now().Add(time.Minute))
+			_, done, err := app.startCheckinWithDone(ctx, "manual", []string{siteID}, "")
+			if err != nil {
+				t.Fatalf("%s startCheckin error = %v", step.name, err)
+			}
+			waitDone(t, done)
+			time.Sleep(30 * time.Millisecond)
+
+			prober.mu.Lock()
+			refreshCalls := len(prober.calls)
+			prober.mu.Unlock()
+			if refreshCalls != 0 {
+				t.Fatalf("%s unexpectedly triggered balance refresh: %d", step.name, refreshCalls)
+			}
+			curSites, _ := app.store.checkinSiteViews(ctx)
+			if curSites[0].DetectedProtocol != checkinProtocolZZ || curSites[0].LastStatus != checkinStatusFailed || curSites[0].LastMessage != step.wantMsg {
+				t.Fatalf("%s site view = %+v, want zz/failed/%s", step.name, curSites[0], step.wantMsg)
+			}
+		}
+
+		// already_checked_in counts as non-refreshing success.
+		getBody.Store(`{"today":true}`)
+		clock.Set(clock.Now().Add(time.Minute))
+		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{siteID}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, done)
+		time.Sleep(30 * time.Millisecond)
+		prober.mu.Lock()
+		refreshCalls := len(prober.calls)
+		prober.mu.Unlock()
+		if refreshCalls != 0 {
+			t.Fatalf("already_checked_in triggered balance refresh: %d", refreshCalls)
+		}
+
+		// claimed triggers balance refresh for associated provider.
+		getBody.Store(`{"today":false,"enabled":true,"full":false}`)
+		postBody.Store(`{"result":"claimed","reward":0.5}`)
+		clock.Set(clock.Now().Add(time.Minute))
+		_, done, err = app.startCheckinWithDone(ctx, "manual", []string{siteID}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, done)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			prober.mu.Lock()
+			n := len(prober.calls)
+			prober.mu.Unlock()
+			if n >= 1 && app.activeStatus() == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		prober.mu.Lock()
+		gotCalls := append([]string(nil), prober.calls...)
+		prober.mu.Unlock()
+		if len(gotCalls) != 1 || gotCalls[0] != views[0].ID {
+			t.Fatalf("claimed followup refresh calls = %v, want [%s]", gotCalls, views[0].ID)
+		}
 	})
 }

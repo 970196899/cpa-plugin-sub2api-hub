@@ -1,5 +1,5 @@
 PLUGIN_NAME ?= sub2api-hub
-VERSION ?= 0.3.3.3
+VERSION ?= 0.3.3.4
 BUILD_DIR ?= dist
 GOOS ?= $(shell go env GOOS)
 GOARCH ?= $(shell go env GOARCH)

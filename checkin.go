@@ -45,12 +45,18 @@ var checkinProtocolSpecs = map[string]checkinProtocolSpec{
 		statusPath:  "/api/checkin/status",
 		checkinPath: "/api/checkin",
 	},
+	checkinProtocolZZ: {
+		name:        checkinProtocolZZ,
+		statusPath:  "/support/api/checkin",
+		checkinPath: "/support/api/checkin",
+	},
 }
 
 var checkinProtocolOrder = []string{
 	checkinProtocolXingchi,
 	checkinProtocolQingxiang,
 	checkinProtocolChat,
+	checkinProtocolZZ,
 }
 
 var urlCredentialsPattern = regexp.MustCompile(`(?i)\b(?:https?|socks5h?)://[^\s/@:]+:[^\s/@]+@`)
@@ -95,7 +101,7 @@ func normalizeSiteOrigin(raw string) (string, error) {
 
 func isValidCheckinProtocolMode(mode string) bool {
 	switch mode {
-	case checkinProtocolAuto, checkinProtocolXingchi, checkinProtocolQingxiang, checkinProtocolChat:
+	case checkinProtocolAuto, checkinProtocolXingchi, checkinProtocolQingxiang, checkinProtocolChat, checkinProtocolZZ:
 		return true
 	default:
 		return false
@@ -146,9 +152,10 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	candidates := buildCheckinCandidates(site.ProtocolMode, detected)
 
 	var (
-		matchedSpec checkinProtocolSpec
-		matchedObj  map[string]any
-		found       bool
+		matchedSpec     checkinProtocolSpec
+		matchedObj      map[string]any
+		matchedZZStatus zzCheckinStatus
+		found           bool
 	)
 	for _, spec := range candidates {
 		statusCode, body, errReq := doCheckinRequest(ctx, client, http.MethodGet, origin+spec.statusPath, token)
@@ -185,7 +192,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			return res
 		}
 
-		if statusCode == http.StatusConflict || isAlreadyClaimedPayload(obj) {
+		if statusCode == http.StatusConflict || (spec.name != checkinProtocolZZ && isAlreadyClaimedPayload(obj)) {
 			reward, unit, message := extractCheckinFields(obj, token, proxyURL, settings.GlobalProxy)
 			res.Protocol = spec.name
 			res.DetectedProtocol = spec.name
@@ -207,6 +214,25 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			return res
 		}
 
+		if spec.name == checkinProtocolZZ {
+			parsed := parseZZStatus(obj)
+			if !parsed.valid() {
+				if autoMode {
+					if res.DetectedProtocol == spec.name {
+						res.DetectedProtocol = ""
+					}
+					continue
+				}
+				res.Protocol = spec.name
+				res.DetectedProtocol = ""
+				res.Status = checkinStatusFailed
+				res.Message = ""
+				res.Error = "check-in endpoint returned unrecognized response"
+				return res
+			}
+			matchedZZStatus = parsed
+		}
+
 		matchedSpec = spec
 		matchedObj = obj
 		found = true
@@ -223,7 +249,31 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	res.Protocol = matchedSpec.name
 	res.DetectedProtocol = matchedSpec.name
 
-	if statusFlag, known := inspectCheckinStatus(matchedObj); known && statusFlag {
+	if matchedSpec.name == checkinProtocolZZ {
+		if matchedZZStatus.hasToday && matchedZZStatus.today {
+			reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, settings.GlobalProxy)
+			res.Status = checkinStatusAlreadyCheckedIn
+			res.Reward = reward
+			res.Unit = unit
+			if message == "" {
+				message = "already checked in today"
+			}
+			res.Message = message
+			return res
+		}
+		if matchedZZStatus.hasEnabled && !matchedZZStatus.enabled {
+			res.Status = checkinStatusFailed
+			res.Message = "zz_checkin_paused"
+			res.Error = ""
+			return res
+		}
+		if matchedZZStatus.hasFull && matchedZZStatus.full {
+			res.Status = checkinStatusFailed
+			res.Message = "zz_quota_full"
+			res.Error = ""
+			return res
+		}
+	} else if statusFlag, known := inspectCheckinStatus(matchedObj); known && statusFlag {
 		reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, settings.GlobalProxy)
 		res.Status = checkinStatusAlreadyCheckedIn
 		res.Reward = reward
@@ -248,7 +298,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	}
 
 	postObj, isPostObj := parseJSONObject(postBody)
-	if postCode == http.StatusConflict || isAlreadyClaimedPayload(postObj) {
+	if postCode == http.StatusConflict || (matchedSpec.name != checkinProtocolZZ && isAlreadyClaimedPayload(postObj)) {
 		reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
 		res.Status = checkinStatusAlreadyCheckedIn
 		res.Reward = reward
@@ -268,6 +318,61 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 		res.Status = checkinStatusFailed
 		res.Error = "check-in response is not a JSON object"
 		return res
+	}
+	if matchedSpec.name == checkinProtocolZZ {
+		switch normalizeZZResult(postObj) {
+		case "inactive":
+			res.Status = checkinStatusFailed
+			res.Message = "zz_inactive"
+			res.Error = ""
+			return res
+		case "paused", "disabled":
+			res.Status = checkinStatusFailed
+			res.Message = "zz_checkin_paused"
+			res.Error = ""
+			return res
+		case "full":
+			res.Status = checkinStatusFailed
+			res.Message = "zz_quota_full"
+			res.Error = ""
+			return res
+		case "failed", "failure", "error", "denied", "forbidden", "rejected":
+			res.Status = checkinStatusFailed
+			res.Message = "zz_result_failed"
+			res.Error = ""
+			return res
+		case "already", "duplicate":
+			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+			res.Status = checkinStatusAlreadyCheckedIn
+			res.Reward = reward
+			res.Unit = unit
+			if message == "" {
+				message = "already checked in today"
+			}
+			res.Message = message
+			return res
+		case "claimed":
+			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+			res.Status = checkinStatusSuccess
+			res.Reward = reward
+			res.Unit = unit
+			if message == "" {
+				message = "check-in succeeded"
+			}
+			res.Message = message
+			return res
+		}
+		if isAlreadyClaimedPayload(postObj) {
+			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+			res.Status = checkinStatusAlreadyCheckedIn
+			res.Reward = reward
+			res.Unit = unit
+			if message == "" {
+				message = "already checked in today"
+			}
+			res.Message = message
+			return res
+		}
 	}
 	if isCheckinBusinessFailure(postObj) {
 		res.Status = checkinStatusFailed
@@ -376,6 +481,63 @@ func unwrapCheckinObjects(obj map[string]any) []map[string]any {
 		out = append(out, data)
 	}
 	return out
+}
+
+type zzCheckinStatus struct {
+	today      bool
+	hasToday   bool
+	enabled    bool
+	hasEnabled bool
+	full       bool
+	hasFull    bool
+}
+
+func (s zzCheckinStatus) valid() bool {
+	return s.hasToday || s.hasEnabled || s.hasFull
+}
+
+func parseZZStatus(obj map[string]any) zzCheckinStatus {
+	var parsed zzCheckinStatus
+	for _, m := range unwrapCheckinObjects(obj) {
+		if !parsed.hasToday {
+			if raw, ok := m["today"]; ok {
+				if b, okBool := raw.(bool); okBool {
+					parsed.today = b
+					parsed.hasToday = true
+				}
+			}
+		}
+		if !parsed.hasEnabled {
+			if raw, ok := m["enabled"]; ok {
+				if b, okBool := raw.(bool); okBool {
+					parsed.enabled = b
+					parsed.hasEnabled = true
+				}
+			}
+		}
+		if !parsed.hasFull {
+			if raw, ok := m["full"]; ok {
+				if b, okBool := raw.(bool); okBool {
+					parsed.full = b
+					parsed.hasFull = true
+				}
+			}
+		}
+	}
+	return parsed
+}
+
+func normalizeZZResult(obj map[string]any) string {
+	for _, m := range unwrapCheckinObjects(obj) {
+		if raw, ok := m["result"]; ok {
+			if text, okStr := raw.(string); okStr {
+				if trimmed := strings.ToLower(strings.TrimSpace(text)); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func inspectCheckinStatus(obj map[string]any) (bool, bool) {

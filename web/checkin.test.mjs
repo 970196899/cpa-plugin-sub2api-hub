@@ -22,6 +22,8 @@ exports.parseScheduleTimesInput = parseScheduleTimesInput;
 exports.resolveEffectiveCheckinTimezone = resolveEffectiveCheckinTimezone;
 exports.buildCheckinSitePatch = buildCheckinSitePatch;
 exports.checkinStatusPresentation = checkinStatusPresentation;
+exports.checkinMessageKey = typeof checkinMessageKey === 'function' ? checkinMessageKey : undefined;
+exports.formatCheckinDetail = typeof formatCheckinDetail === 'function' ? formatCheckinDetail : undefined;
 exports.createCheckinCoordinator = createCheckinCoordinator;
 exports.submitCheckinSiteDraft = typeof submitCheckinSiteDraft === 'function' ? submitCheckinSiteDraft : undefined;
 `;
@@ -199,4 +201,70 @@ test('提交或清除令牌时，重绘无法再复制输入框里的明文', as
     await submitCheckinSiteDraft(card, coordinator, clear);
     assert.equal(token.value, '');
   }
+});
+
+test('ZZ protocol UI option, labels, four-language translations, and message-code formatting', () => {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  const match = html.match(/<script id="translations" type="application\/json">([\s\S]*?)<\/script>/);
+  assert.ok(match, 'missing translations JSON script in web/index.html');
+  const translations = JSON.parse(match[1]);
+
+  const expectedByLocale = {
+    'zh-CN': {
+      'checkin.protocolZZ': 'ZZ 协议',
+      'checkin.statusPaused': '签到已暂停',
+      'checkin.statusQuotaFull': '今日额度已领完',
+      'checkin.statusInactive': '账号暂不可签到'
+    },
+    'zh-TW': {
+      'checkin.protocolZZ': 'ZZ 協定',
+      'checkin.statusPaused': '簽到已暫停',
+      'checkin.statusQuotaFull': '今日額度已領完',
+      'checkin.statusInactive': '帳號暫不可簽到'
+    },
+    en: {
+      'checkin.protocolZZ': 'ZZ protocol',
+      'checkin.statusPaused': 'Check-in is paused',
+      'checkin.statusQuotaFull': "Today's quota is fully claimed",
+      'checkin.statusInactive': 'Account is currently unavailable for check-in'
+    },
+    ru: {
+      'checkin.protocolZZ': 'Протокол ZZ',
+      'checkin.statusPaused': 'Отметка приостановлена',
+      'checkin.statusQuotaFull': 'Дневная квота уже полностью получена',
+      'checkin.statusInactive': 'Аккаунт пока не может выполнить отметку'
+    }
+  };
+
+  for (const [locale, entries] of Object.entries(expectedByLocale)) {
+    assert.ok(translations[locale], `missing locale ${locale}`);
+    for (const [key, want] of Object.entries(entries)) {
+      assert.equal(translations[locale][key], want, `${locale}.${key}`);
+    }
+  }
+
+  const zzOptions = html.match(/<option value="zz"(?:\s|>)/g) || [];
+  assert.equal(zzOptions.length, 1, 'expected exactly one ZZ protocol option in select');
+  assert.match(html, /case 'zz':\s*return t\('checkin\.protocolZZ'\);/, 'checkinProtocolLabel must map zz to checkin.protocolZZ');
+
+  const helpers = loadCheckinHelpersFromHTML();
+  assert.equal(typeof helpers.checkinMessageKey, 'function', 'checkinMessageKey helper must exist');
+  assert.equal(typeof helpers.formatCheckinDetail, 'function', 'formatCheckinDetail helper must exist');
+
+  assert.deepEqual(helpers.checkinStatusPresentation('failed'), { className: 'error', labelKey: 'checkin.statusFailed' });
+  assert.equal(helpers.checkinMessageKey('zz_checkin_paused'), 'checkin.statusPaused');
+  assert.equal(helpers.checkinMessageKey('zz_quota_full'), 'checkin.statusQuotaFull');
+  assert.equal(helpers.checkinMessageKey('zz_inactive'), 'checkin.statusInactive');
+  assert.equal(helpers.checkinMessageKey('zz_result_failed'), 'checkin.statusFailed');
+  assert.equal(helpers.checkinMessageKey('upstream custom detail'), '');
+  assert.equal(helpers.checkinMessageKey(''), '');
+
+  const tZh = key => translations['zh-CN'][key] || key;
+  assert.equal(helpers.formatCheckinDetail('zz_checkin_paused', '', tZh), '签到已暂停');
+  assert.equal(helpers.formatCheckinDetail('zz_quota_full', '', tZh), '今日额度已领完');
+  assert.equal(helpers.formatCheckinDetail('zz_inactive', '', tZh), '账号暂不可签到');
+  assert.equal(helpers.formatCheckinDetail('zz_result_failed', '', tZh), '签到失败');
+  assert.equal(helpers.formatCheckinDetail('', 'bad token ***', tZh), 'bad token ***');
+  assert.equal(helpers.formatCheckinDetail('upstream custom detail', '', tZh), 'upstream custom detail');
+  assert.equal(helpers.formatCheckinDetail('', '', tZh), '');
 });

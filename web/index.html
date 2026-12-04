@@ -561,6 +561,7 @@
       "checkin.protocolXingchi": "模式 1（星驰类 /api/v1/user/checkin）",
       "checkin.protocolQingxiang": "模式 2（轻享类 /api/v1/check-in）",
       "checkin.protocolChat": "模式 3（Chat 公益站 /api/checkin）",
+      "checkin.protocolZZ": "ZZ 协议",
       "checkin.detectedLabel": "已识别：{protocol}",
       "checkin.detectedUnknown": "待首次探测",
       "checkin.tokenLabel": "网页登录 Bearer 令牌",
@@ -576,6 +577,9 @@
       "checkin.statusExpired": "令牌已过期",
       "checkin.statusUnsupported": "站点不支持签到",
       "checkin.statusFailed": "签到失败",
+      "checkin.statusPaused": "签到已暂停",
+      "checkin.statusQuotaFull": "今日额度已领完",
+      "checkin.statusInactive": "账号暂不可签到",
       "checkin.statusNever": "尚未签到",
       "checkin.logsTitle": "最近签到记录",
       "checkin.allSites": "全部站点",
@@ -879,6 +883,7 @@
       "checkin.protocolXingchi": "模式 1（星馳類 /api/v1/user/checkin）",
       "checkin.protocolQingxiang": "模式 2（輕享類 /api/v1/check-in）",
       "checkin.protocolChat": "模式 3（Chat 公益站 /api/checkin）",
+      "checkin.protocolZZ": "ZZ 協定",
       "checkin.detectedLabel": "已識別：{protocol}",
       "checkin.detectedUnknown": "待首次探測",
       "checkin.tokenLabel": "網頁登入 Bearer 權杖",
@@ -894,6 +899,9 @@
       "checkin.statusExpired": "權杖已過期",
       "checkin.statusUnsupported": "站點不支援簽到",
       "checkin.statusFailed": "簽到失敗",
+      "checkin.statusPaused": "簽到已暫停",
+      "checkin.statusQuotaFull": "今日額度已領完",
+      "checkin.statusInactive": "帳號暫不可簽到",
       "checkin.statusNever": "尚未簽到",
       "checkin.logsTitle": "最近簽到記錄",
       "checkin.allSites": "全部站點",
@@ -1197,6 +1205,7 @@
       "checkin.protocolXingchi": "Mode 1 (Xingchi /api/v1/user/checkin)",
       "checkin.protocolQingxiang": "Mode 2 (Qingxiang /api/v1/check-in)",
       "checkin.protocolChat": "Mode 3 (Chat /api/checkin)",
+      "checkin.protocolZZ": "ZZ protocol",
       "checkin.detectedLabel": "Detected: {protocol}",
       "checkin.detectedUnknown": "Pending detection",
       "checkin.tokenLabel": "Web login Bearer token",
@@ -1212,6 +1221,9 @@
       "checkin.statusExpired": "Token expired",
       "checkin.statusUnsupported": "Check-in unsupported",
       "checkin.statusFailed": "Check-in failed",
+      "checkin.statusPaused": "Check-in is paused",
+      "checkin.statusQuotaFull": "Today's quota is fully claimed",
+      "checkin.statusInactive": "Account is currently unavailable for check-in",
       "checkin.statusNever": "Never checked in",
       "checkin.logsTitle": "Recent Check-in Logs",
       "checkin.allSites": "All sites",
@@ -1515,6 +1527,7 @@
       "checkin.protocolXingchi": "Режим 1 (Xingchi /api/v1/user/checkin)",
       "checkin.protocolQingxiang": "Режим 2 (Qingxiang /api/v1/check-in)",
       "checkin.protocolChat": "Режим 3 (Chat /api/checkin)",
+      "checkin.protocolZZ": "Протокол ZZ",
       "checkin.detectedLabel": "Определён: {protocol}",
       "checkin.detectedUnknown": "Ожидает определения",
       "checkin.tokenLabel": "Веб-токен Bearer",
@@ -1530,6 +1543,9 @@
       "checkin.statusExpired": "Токен истёк",
       "checkin.statusUnsupported": "Не поддерживается",
       "checkin.statusFailed": "Ошибка отметки",
+      "checkin.statusPaused": "Отметка приостановлена",
+      "checkin.statusQuotaFull": "Дневная квота уже полностью получена",
+      "checkin.statusInactive": "Аккаунт пока не может выполнить отметку",
       "checkin.statusNever": "Ещё не выполнялось",
       "checkin.logsTitle": "Журнал отметок",
       "checkin.allSites": "Все сайты",
@@ -3426,6 +3442,31 @@
       }
     }
 
+    function checkinMessageKey(message) {
+      switch (String(message || '').trim()) {
+        case 'zz_checkin_paused':
+          return 'checkin.statusPaused';
+        case 'zz_quota_full':
+          return 'checkin.statusQuotaFull';
+        case 'zz_inactive':
+          return 'checkin.statusInactive';
+        case 'zz_result_failed':
+          return 'checkin.statusFailed';
+        default:
+          return '';
+      }
+    }
+
+    function formatCheckinDetail(message, error, translate) {
+      const raw = String(message || error || '').trim();
+      if (!raw) return '';
+      const key = checkinMessageKey(raw);
+      if (key && typeof translate === 'function') {
+        return translate(key);
+      }
+      return raw;
+    }
+
     function createCheckinCoordinator(deps) {
       let logsRequestSeq = 0;
 
@@ -4484,6 +4525,7 @@
         case 'xingchi': return t('checkin.protocolXingchi');
         case 'qingxiang': return t('checkin.protocolQingxiang');
         case 'chat': return t('checkin.protocolChat');
+        case 'zz': return t('checkin.protocolZZ');
         case 'auto': return t('checkin.protocolAuto');
         default: return protocol || '-';
       }
@@ -4571,7 +4613,7 @@
         const lastAtText = site.last_checkin_at
           ? t('checkin.lastRunAt', { time: formatTime(site.last_checkin_at) })
           : '';
-        const detailText = site.last_message || '';
+        const detailText = formatCheckinDetail(site.last_message, '', t);
         return `<article class="checkin-site-card" data-site-id="${escapeHTML(site.id)}">
           <div class="checkin-site-head">
             <div>
@@ -4593,6 +4635,7 @@
                 <option value="xingchi" ${protoVal === 'xingchi' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolXingchi'))}</option>
                 <option value="qingxiang" ${protoVal === 'qingxiang' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolQingxiang'))}</option>
                 <option value="chat" ${protoVal === 'chat' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolChat'))}</option>
+                <option value="zz" ${protoVal === 'zz' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolZZ'))}</option>
               </select>
             </div>
             <div class="checkin-site-token-field">
@@ -4675,7 +4718,7 @@
         const trig = item.trigger === 'auto' ? t('checkin.triggerAuto') : t('checkin.triggerManual');
         const proto = item.protocol ? checkinProtocolLabel(item.protocol) : '-';
         const reward = isPresent(item.reward) ? formatAmount(item.reward, item.unit || 'USD') : '-';
-        const msg = item.message || item.error || '-';
+        const msg = formatCheckinDetail(item.message, item.error, t) || '-';
         return `<tr>
           <td class="time">${escapeHTML(formatTime(item.observed_at))}</td>
           <td>${escapeHTML(item.site_name || item.site_origin || item.site_id)}</td>

@@ -24,6 +24,7 @@ const (
 	checkinProtocolXingchi   = "xingchi"
 	checkinProtocolQingxiang = "qingxiang"
 	checkinProtocolChat      = "chat"
+	checkinProtocolZZ        = "zz"
 
 	checkinStatusSuccess          = "success"
 	checkinStatusAlreadyCheckedIn = "already_checked_in"

@@ -586,7 +586,20 @@ func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
 	if badSite.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid protocol_mode status = %d, want 400", badSite.StatusCode)
 	}
-	siteUpdateBody := `{"site_id":"` + siteAID + `","enabled":true,"protocol_mode":"auto","token":"` +strings.Repeat("x",8192)+`4321"}`
+	zzSiteResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: []byte(`{"site_id":"` + siteAID + `","protocol_mode":"zz"}`)})
+	if zzSiteResp.StatusCode != http.StatusOK {
+		t.Fatalf("zz protocol_mode status = %d %s, want 200", zzSiteResp.StatusCode, zzSiteResp.Body)
+	}
+	var zzSitePayload struct {
+		Site CheckinSiteView `json:"site"`
+	}
+	if err := json.Unmarshal(zzSiteResp.Body, &zzSitePayload); err != nil {
+		t.Fatal(err)
+	}
+	if zzSitePayload.Site.ProtocolMode != checkinProtocolZZ {
+		t.Fatalf("zzSitePayload.Site.ProtocolMode = %q, want %q", zzSitePayload.Site.ProtocolMode, checkinProtocolZZ)
+	}
+	siteUpdateBody := `{"site_id":"` + siteAID + `","enabled":true,"protocol_mode":"auto","token":"` + strings.Repeat("x", 8192) + `4321"}`
 	siteResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: []byte(siteUpdateBody)})
 	if siteResp.StatusCode != http.StatusOK {
 		t.Fatalf("PUT checkin/site = %d %s", siteResp.StatusCode, siteResp.Body)
@@ -713,8 +726,8 @@ func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
 	if resourceFullPath != "/v0/resource/plugins/sub2api-hub/open" {
 		t.Fatalf("resourceFullPath = %q", resourceFullPath)
 	}
-	if !strings.HasPrefix(pluginVersion, "0.3.3.3") {
-		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.3", pluginVersion)
+	if !strings.HasPrefix(pluginVersion, "0.3.3.4") {
+		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.4", pluginVersion)
 	}
 
 	rawRegistry, err := os.ReadFile("registry.json")
