@@ -67,7 +67,7 @@ func newApplicationWithDeps(dataDir string, prober balanceProber, checkinExec ch
 		prober = sub2APIProber{}
 	}
 	if checkinExec == nil {
-		checkinExec = sub2APICheckinExecutor{}
+		checkinExec = sub2APICheckinExecutor{persistTokens: storage.persistCheckinTokens}
 	}
 	if nowFunc == nil {
 		nowFunc = time.Now
@@ -702,9 +702,9 @@ func (a *application) runCheckinBatch(active *activeCheckinBatch, exec checkinEx
 				if !isConcreteCheckinProtocol(res.DetectedProtocol) {
 					res.DetectedProtocol = ""
 				}
-				res.Unit = sanitizeCheckinText(res.Unit, site.Token, proxyURL, maxCheckinUnitLength, settings.GlobalProxy)
-				res.Message = sanitizeCheckinText(res.Message, site.Token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
-				res.Error = sanitizeCheckinText(res.Error, site.Token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+				res.Unit = sanitizeCheckinText(res.Unit, site.Token, proxyURL, maxCheckinUnitLength, settings.GlobalProxy, site.RefreshToken)
+				res.Message = sanitizeCheckinText(res.Message, site.Token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy, site.RefreshToken)
+				res.Error = sanitizeCheckinText(res.Error, site.Token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy, site.RefreshToken)
 
 				if errSave := a.store.recordCheckinResult(context.Background(), batchID, trigger, res); errSave != nil {
 					res.Status = checkinStatusFailed

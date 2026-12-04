@@ -2,15 +2,330 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 )
+
+// 删除刷新或先重试后落盘，均应使这些真实 HTTP 流程断言失败。
+func TestCheckinRefreshFlow(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		initial           string
+		unauthorized      string
+		rotate            bool
+		retryUnauthorized bool
+	}{
+		{"refresh-only", "", "", true, false}, {"get401", "old-access", "GET", true, false},
+		{"post401", "old-access", "POST", true, false}, {"preserve-refresh", "", "", false, false},
+		{"second401", "old-access", "GET", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refreshCalls, getCalls, postCalls, persistCalls atomic.Int32
+			var persisted atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					refreshCalls.Add(1)
+					body, _ := io.ReadAll(r.Body)
+					if r.Method != "POST" || string(body) != `{"refresh_token":"old-refresh"}` || r.Header.Get("Authorization") != "" || r.Header.Get("Content-Type") != "application/json" {
+						t.Errorf("invalid refresh request: %s %s", r.Method, body)
+					}
+					if tc.rotate {
+						fmt.Fprint(w, `{"code":0,"data":{"access_token":"new-access","refresh_token":"new-refresh"}}`)
+					} else {
+						fmt.Fprint(w, `{"code":0,"data":{"access_token":"new-access"}}`)
+					}
+					return
+				}
+				if r.URL.Path != "/api/v1/user/checkin" {
+					t.Error("unexpected protocol probe")
+					http.NotFound(w, r)
+					return
+				}
+				if r.Method == "GET" {
+					getCalls.Add(1)
+				} else {
+					postCalls.Add(1)
+				}
+				if r.Header.Get("Authorization") == "Bearer new-access" {
+					if !persisted.Load() {
+						t.Error("retry occurred before durable save")
+					}
+					if tc.retryUnauthorized {
+						w.WriteHeader(401)
+						return
+					}
+				} else if r.Header.Get("Authorization") != "Bearer old-access" {
+					t.Error("unexpected bearer")
+				}
+				if r.Header.Get("Authorization") == "Bearer old-access" && r.Method == tc.unauthorized {
+					w.WriteHeader(401)
+					return
+				}
+				if r.Method == "GET" {
+					fmt.Fprint(w, `{"code":0,"data":{"checked_in":false}}`)
+				} else {
+					fmt.Fprint(w, `{"code":0,"message":"ok","data":{"reward":1}}`)
+				}
+			}))
+			defer server.Close()
+			exec := sub2APICheckinExecutor{persistTokens: func(ctx context.Context, id, a, r string) error {
+				persistCalls.Add(1)
+				wantR := "old-refresh"
+				if tc.rotate {
+					wantR = "new-refresh"
+				}
+				if id != "site" || a != "new-access" || r != wantR {
+					t.Error("wrong persisted credentials")
+				}
+				persisted.Store(true)
+				return nil
+			}}
+			res := exec.Execute(context.Background(), CheckinSiteSecret{ID: "site", Origin: server.URL, Token: tc.initial, RefreshToken: "old-refresh", ProtocolMode: "auto"}, "", Settings{TimeoutSeconds: 3, RetryCount: 3})
+			want := "success"
+			if tc.retryUnauthorized {
+				want = "token_expired"
+			}
+			if res.Status != want || refreshCalls.Load() != 1 || persistCalls.Load() != 1 {
+				t.Fatalf("result=%+v refresh=%d persist=%d", res, refreshCalls.Load(), persistCalls.Load())
+			}
+			if tc.unauthorized == "POST" && (getCalls.Load() != 1 || postCalls.Load() != 2) {
+				t.Fatal("POST retry restarted protocol detection")
+			}
+		})
+	}
+	t.Run("remembered fallback", func(t *testing.T) {
+		var paths []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.Method+" "+r.URL.Path)
+			if r.URL.Path == "/api/v1/auth/refresh" {
+				fmt.Fprint(w, `{"code":0,"data":{"access_token":"new"}}`)
+				return
+			}
+			if r.URL.Path == "/api/checkin/status" {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Header.Get("Authorization") == "Bearer old" {
+				w.WriteHeader(401)
+				return
+			}
+			if r.Method == "GET" {
+				fmt.Fprint(w, `{"code":0,"data":{"checked_in":false}}`)
+			} else {
+				fmt.Fprint(w, `{"code":0}`)
+			}
+		}))
+		defer server.Close()
+		exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { return nil }}
+		res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: server.URL, Token: "old", RefreshToken: "refresh", ProtocolMode: "auto", DetectedProtocol: "chat"}, "", Settings{TimeoutSeconds: 3})
+		want := "GET /api/checkin/status,GET /api/v1/user/checkin,POST /api/v1/auth/refresh,GET /api/v1/user/checkin,POST /api/v1/user/checkin"
+		if res.Status != "success" || strings.Join(paths, ",") != want {
+			t.Fatalf("result=%+v paths=%v", res, paths)
+		}
+	})
+	t.Run("non401 never refreshes", func(t *testing.T) {
+		for _, status := range []int{200, 403, 404, 409} {
+			var calls atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					calls.Add(1)
+				}
+				w.WriteHeader(status)
+				fmt.Fprint(w, `{"code":1,"message":"business failure"}`)
+			}))
+			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { return nil }}
+			exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, Token: "a", RefreshToken: "r", ProtocolMode: "xingchi"}, "", Settings{TimeoutSeconds: 3})
+			s.Close()
+			if calls.Load() != 0 {
+				t.Fatal("non401 triggered refresh")
+			}
+		}
+	})
+}
+
+func TestCheckinRefreshFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		code    int
+		body    string
+		expired bool
+	}{
+		{"400", 400, "not JSON", true}, {"401", 401, "invalid refresh", true},
+		{"403", 403, "", false}, {"404", 404, "", false}, {"429", 429, "", false}, {"500", 500, "", false}, {"503", 503, "", false},
+		{"html", 200, "<html>fallback</html>", false}, {"missing-code", 200, `{"data":{"access_token":"a"}}`, false},
+		{"missing-data", 200, `{"code":0}`, false}, {"business", 200, `{"code":1,"data":{"access_token":"a"}}`, false},
+		{"empty-access", 200, `{"code":0,"data":{"access_token":" "}}`, false}, {"wrong-access", 200, `{"code":0,"data":{"access_token":12}}`, false},
+		{"wrong-refresh", 200, `{"code":0,"data":{"access_token":"a","refresh_token":12}}`, false},
+		{"wrong-code", 200, `{"code":"0","data":{"access_token":"a"}}`, false}, {"large", 200, strings.Repeat("x", maxUsageResponseBytes+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var count atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count.Add(1)
+				w.WriteHeader(tc.code)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer s.Close()
+			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { t.Error("invalid response persisted"); return nil }}
+			res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, RefreshToken: "original-refresh"}, "", Settings{TimeoutSeconds: 3})
+			want := "failed"
+			if tc.expired {
+				want = "token_expired"
+			}
+			if res.Status != want || count.Load() != 1 {
+				t.Fatalf("res=%+v calls=%d", res, count.Load())
+			}
+		})
+	}
+	for _, headers := range []bool{false, true} {
+		t.Run(fmt.Sprintf("timeout-body-%v", headers), func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// 读完 POST 请求体后，服务端才启动连接断开探测。
+				_, _ = io.Copy(io.Discard, r.Body)
+				if headers {
+					w.WriteHeader(200)
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+					t.Error("request cancellation did not release handler")
+				}
+			}))
+			defer s.Close()
+			client := s.Client()
+			client.Timeout = 25 * time.Millisecond
+			_, _, expired, err := refreshCheckinTokens(context.Background(), client, s.URL, "r")
+			if expired || err == nil || !strings.Contains(safeCheckinError(context.Background(), err), "timed out") {
+				t.Fatalf("timeout classification: expired=%v err=%v", expired, err)
+			}
+		})
+	}
+	for _, cancelled := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		if cancelled {
+			cancel()
+		}
+		if !cancelled {
+			var c context.CancelFunc
+			ctx, c = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+			defer c()
+		}
+		defer cancel()
+		_, _, expired, err := refreshCheckinTokens(ctx, &http.Client{}, "http://127.0.0.1:1", "r")
+		if expired || err == nil {
+			t.Fatal("cancellation misclassified")
+		}
+		text := safeCheckinError(ctx, err)
+		if !strings.Contains(text, "canceled") && !strings.Contains(text, "timed out") {
+			t.Fatal(text)
+		}
+	}
+}
+
+func TestCheckinRefreshRedactionAndRedirect(t *testing.T) {
+	for _, code := range []int{307, 308} {
+		var calls atomic.Int32
+		destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, destination.URL, code) }))
+		_, _, expired, err := refreshCheckinTokens(context.Background(), s.Client(), s.URL, "private-refresh")
+		s.Close()
+		destination.Close()
+		if calls.Load() != 0 || err == nil || expired {
+			t.Fatal("refresh followed redirect")
+		}
+	}
+	secrets := []string{"old-access+/secret", "old-refresh+/secret", "new-access+/secret", strings.Repeat("long-refresh-secret-", 80)}
+	for _, field := range []string{"message", "unit", "streak", "error"} {
+		t.Run(field, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"access_token": secrets[2], "refresh_token": secrets[3]}})
+					return
+				}
+				if r.Header.Get("Authorization") == "Bearer "+secrets[0] {
+					w.WriteHeader(401)
+					return
+				}
+				if r.Method == "GET" {
+					fmt.Fprint(w, `{"code":0,"data":{"checked_in":false}}`)
+					return
+				}
+				parts := append([]string{}, secrets...)
+				for _, v := range secrets {
+					parts = append(parts, url.QueryEscape(v))
+				}
+				parts = append(parts, "proxy-password")
+				if field == "error" {
+					w.WriteHeader(500)
+				}
+				json.NewEncoder(w).Encode(map[string]any{"code": 0, field: strings.Join(parts, " ")})
+			}))
+			defer s.Close()
+			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { return nil }}
+			res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, Token: secrets[0], RefreshToken: secrets[1]}, "", Settings{TimeoutSeconds: 3, GlobalProxy: "http://user:proxy-password@proxy.test"})
+			all := res.Message + res.Unit + res.Error
+			for _, secret := range append(append([]string{}, secrets...), "proxy-password") {
+				if strings.Contains(all, secret) || strings.Contains(all, url.QueryEscape(secret)) {
+					t.Fatal("credential leaked")
+				}
+			}
+			if strings.Contains(all, "long-refresh-secret-") {
+				t.Fatal("credential truncated before redaction")
+			}
+		})
+	}
+}
+
+func TestCheckinRefreshPersistenceFailure(t *testing.T) {
+	for _, mode := range []string{"missing", "failed", "cancel-after-refresh"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var refreshCalls, checkinCalls atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					refreshCalls.Add(1)
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"new"}}`)
+				} else {
+					checkinCalls.Add(1)
+				}
+			}))
+			defer s.Close()
+			exec := sub2APICheckinExecutor{}
+			if mode != "missing" {
+				exec.persistTokens = func(persistCtx context.Context, _, a, r string) error {
+					if mode == "failed" {
+						return errors.New("fixture database error")
+					}
+					cancel()
+					if persistCtx.Err() != nil || a != "new" || r != "refresh" {
+						t.Error("persistence context canceled or credentials lost")
+					}
+					return nil
+				}
+			}
+			res := exec.Execute(ctx, CheckinSiteSecret{Origin: s.URL, RefreshToken: "refresh"}, "", Settings{TimeoutSeconds: 3})
+			wantCalls := int32(1)
+			if mode == "missing" {
+				wantCalls = 0
+			}
+			if res.Status != "failed" || refreshCalls.Load() != wantCalls || checkinCalls.Load() != 0 {
+				t.Fatalf("result=%+v refresh=%d checkin=%d", res, refreshCalls.Load(), checkinCalls.Load())
+			}
+		})
+	}
+}
 
 func TestCheckinAutoDetectsThreeProtocolsAndReusesMemory(t *testing.T) {
 	cases := []struct {

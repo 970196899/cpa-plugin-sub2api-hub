@@ -21,7 +21,28 @@ type checkinExecutor interface {
 	Execute(ctx context.Context, site CheckinSiteSecret, proxyURL string, settings Settings) CheckinResult
 }
 
-type sub2APICheckinExecutor struct{}
+type sub2APICheckinExecutor struct {
+	persistTokens func(context.Context, string, string, string) error
+}
+
+type checkinRefreshFailure struct {
+	expired bool
+	message string
+}
+
+func (e *checkinRefreshFailure) Error() string { return e.message }
+
+func applyCheckinRequestFailure(res *CheckinResult, ctx context.Context, err error) {
+	res.Status = checkinStatusFailed
+	res.Error = safeCheckinError(ctx, err)
+	var refreshErr *checkinRefreshFailure
+	if errors.As(err, &refreshErr) {
+		res.Error = refreshErr.message
+		if refreshErr.expired {
+			res.Status = checkinStatusTokenExpired
+		}
+	}
+}
 
 type checkinProtocolSpec struct {
 	name        string
@@ -113,7 +134,7 @@ func isConcreteCheckinProtocol(protocol string) bool {
 	return ok
 }
 
-func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecret, proxyURL string, settings Settings) CheckinResult {
+func (e sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecret, proxyURL string, settings Settings) CheckinResult {
 	observedAt := time.Now().UTC()
 	detected := ""
 	if isConcreteCheckinProtocol(site.DetectedProtocol) && (site.ProtocolMode == checkinProtocolAuto || site.ProtocolMode == site.DetectedProtocol) {
@@ -125,7 +146,9 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 		ObservedAt:       observedAt,
 	}
 	token := strings.TrimSpace(site.Token)
-	if token == "" {
+	refreshToken := strings.TrimSpace(site.RefreshToken)
+	secrets := []string{settings.GlobalProxy, token, refreshToken}
+	if token == "" && refreshToken == "" {
 		res.Status = checkinStatusFailed
 		res.Error = "check-in token is not configured"
 		return res
@@ -133,7 +156,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	origin, errOrigin := normalizeSiteOrigin(site.Origin)
 	if errOrigin != nil {
 		res.Status = checkinStatusFailed
-		res.Error = sanitizeCheckinText(errOrigin.Error(), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		res.Error = sanitizeCheckinText(errOrigin.Error(), token, proxyURL, maxCheckinMessageLength, secrets...)
 		return res
 	}
 	timeoutSeconds := settings.TimeoutSeconds
@@ -143,10 +166,49 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	client, errClient := newProbeHTTPClient(proxyURL, time.Duration(timeoutSeconds)*time.Second)
 	if errClient != nil {
 		res.Status = checkinStatusFailed
-		res.Error = sanitizeCheckinText("invalid proxy configuration", token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		res.Error = sanitizeCheckinText("invalid proxy configuration", token, proxyURL, maxCheckinMessageLength, secrets...)
 		return res
 	}
 	defer client.CloseIdleConnections()
+
+	usedRefresh := false
+	refresh := func() error {
+		usedRefresh = true
+		if e.persistTokens == nil {
+			return &checkinRefreshFailure{message: "check-in token refresh persistence is unavailable"}
+		}
+		nextToken, nextRefresh, expired, err := refreshCheckinTokens(ctx, client, origin, refreshToken)
+		if err != nil {
+			message := "check-in token refresh: " + safeCheckinError(ctx, err)
+			if expired {
+				message = "check-in refresh token expired (HTTP 400/401)"
+			}
+			return &checkinRefreshFailure{expired: expired, message: message}
+		}
+		secrets = append(secrets, nextToken, nextRefresh)
+		// 服务端可能已作废旧刷新令牌；取消签到也必须先完成本地提交。
+		if err := e.persistTokens(context.WithoutCancel(ctx), site.ID, nextToken, nextRefresh); err != nil {
+			return &checkinRefreshFailure{message: "failed to persist refreshed check-in tokens"}
+		}
+		token, refreshToken = nextToken, nextRefresh
+		return nil
+	}
+	request := func(method, rawURL string) (int, []byte, error) {
+		code, body, err := doCheckinRequest(ctx, client, method, rawURL, token)
+		if code == http.StatusUnauthorized && !usedRefresh && refreshToken != "" {
+			if errRefresh := refresh(); errRefresh != nil {
+				return 0, nil, errRefresh
+			}
+			return doCheckinRequest(ctx, client, method, rawURL, token)
+		}
+		return code, body, err
+	}
+	if token == "" {
+		if err := refresh(); err != nil {
+			applyCheckinRequestFailure(&res, ctx, err)
+			return res
+		}
+	}
 
 	autoMode := site.ProtocolMode == "" || site.ProtocolMode == checkinProtocolAuto
 	candidates := buildCheckinCandidates(site.ProtocolMode, detected)
@@ -158,10 +220,9 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 		found           bool
 	)
 	for _, spec := range candidates {
-		statusCode, body, errReq := doCheckinRequest(ctx, client, http.MethodGet, origin+spec.statusPath, token)
+		statusCode, body, errReq := request(http.MethodGet, origin+spec.statusPath)
 		if errReq != nil {
-			res.Status = checkinStatusFailed
-			res.Error = sanitizeCheckinText(safeCheckinError(ctx, errReq), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+			applyCheckinRequestFailure(&res, ctx, errReq)
 			return res
 		}
 		if statusCode == http.StatusUnauthorized {
@@ -193,7 +254,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 		}
 
 		if statusCode == http.StatusConflict || (spec.name != checkinProtocolZZ && isAlreadyClaimedPayload(obj)) {
-			reward, unit, message := extractCheckinFields(obj, token, proxyURL, settings.GlobalProxy)
+			reward, unit, message := extractCheckinFields(obj, token, proxyURL, secrets...)
 			res.Protocol = spec.name
 			res.DetectedProtocol = spec.name
 			res.Status = checkinStatusAlreadyCheckedIn
@@ -210,7 +271,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			res.Protocol = spec.name
 			res.Status = checkinStatusFailed
 			errDetail := extractCheckinError(obj, body, statusCode)
-			res.Error = sanitizeCheckinText(errDetail, token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+			res.Error = sanitizeCheckinText(errDetail, token, proxyURL, maxCheckinMessageLength, secrets...)
 			return res
 		}
 
@@ -251,7 +312,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 
 	if matchedSpec.name == checkinProtocolZZ {
 		if matchedZZStatus.hasToday && matchedZZStatus.today {
-			reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, settings.GlobalProxy)
+			reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, secrets...)
 			res.Status = checkinStatusAlreadyCheckedIn
 			res.Reward = reward
 			res.Unit = unit
@@ -274,7 +335,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			return res
 		}
 	} else if statusFlag, known := inspectCheckinStatus(matchedObj); known && statusFlag {
-		reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, settings.GlobalProxy)
+		reward, unit, message := extractCheckinFields(matchedObj, token, proxyURL, secrets...)
 		res.Status = checkinStatusAlreadyCheckedIn
 		res.Reward = reward
 		res.Unit = unit
@@ -285,10 +346,9 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 		return res
 	}
 
-	postCode, postBody, errPost := doCheckinRequest(ctx, client, http.MethodPost, origin+matchedSpec.checkinPath, token)
+	postCode, postBody, errPost := request(http.MethodPost, origin+matchedSpec.checkinPath)
 	if errPost != nil {
-		res.Status = checkinStatusFailed
-		res.Error = sanitizeCheckinText(safeCheckinError(ctx, errPost), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		applyCheckinRequestFailure(&res, ctx, errPost)
 		return res
 	}
 	if postCode == http.StatusUnauthorized {
@@ -299,7 +359,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 
 	postObj, isPostObj := parseJSONObject(postBody)
 	if postCode == http.StatusConflict || (matchedSpec.name != checkinProtocolZZ && isAlreadyClaimedPayload(postObj)) {
-		reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+		reward, unit, message := extractCheckinFields(postObj, token, proxyURL, secrets...)
 		res.Status = checkinStatusAlreadyCheckedIn
 		res.Reward = reward
 		res.Unit = unit
@@ -311,7 +371,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	}
 	if postCode < 200 || postCode >= 300 {
 		res.Status = checkinStatusFailed
-		res.Error = sanitizeCheckinText(extractCheckinError(postObj, postBody, postCode), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		res.Error = sanitizeCheckinText(extractCheckinError(postObj, postBody, postCode), token, proxyURL, maxCheckinMessageLength, secrets...)
 		return res
 	}
 	if !isPostObj {
@@ -342,7 +402,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			res.Error = ""
 			return res
 		case "already", "duplicate":
-			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, secrets...)
 			res.Status = checkinStatusAlreadyCheckedIn
 			res.Reward = reward
 			res.Unit = unit
@@ -352,7 +412,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			res.Message = message
 			return res
 		case "claimed":
-			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, secrets...)
 			res.Status = checkinStatusSuccess
 			res.Reward = reward
 			res.Unit = unit
@@ -363,7 +423,7 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 			return res
 		}
 		if isAlreadyClaimedPayload(postObj) {
-			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+			reward, unit, message := extractCheckinFields(postObj, token, proxyURL, secrets...)
 			res.Status = checkinStatusAlreadyCheckedIn
 			res.Reward = reward
 			res.Unit = unit
@@ -376,11 +436,11 @@ func (sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	}
 	if isCheckinBusinessFailure(postObj) {
 		res.Status = checkinStatusFailed
-		res.Error = sanitizeCheckinText(extractCheckinError(postObj, postBody, postCode), token, proxyURL, maxCheckinMessageLength, settings.GlobalProxy)
+		res.Error = sanitizeCheckinText(extractCheckinError(postObj, postBody, postCode), token, proxyURL, maxCheckinMessageLength, secrets...)
 		return res
 	}
 
-	reward, unit, message := extractCheckinFields(postObj, token, proxyURL, settings.GlobalProxy)
+	reward, unit, message := extractCheckinFields(postObj, token, proxyURL, secrets...)
 	res.Status = checkinStatusSuccess
 	res.Reward = reward
 	res.Unit = unit
@@ -410,6 +470,52 @@ func buildCheckinCandidates(protocolMode, detected string) []checkinProtocolSpec
 	return out
 }
 
+func refreshCheckinTokens(ctx context.Context, client *http.Client, origin, refreshToken string) (string, string, bool, error) {
+	payload, err := json.Marshal(map[string]string{"refresh_token": refreshToken})
+	if err != nil {
+		return "", "", false, errors.New("invalid refresh request")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/v1/auth/refresh", bytes.NewReader(payload))
+	if err != nil {
+		return "", "", false, errors.New("invalid refresh request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "cpa-plugin-sub2api-hub/"+pluginVersion)
+	refreshClient := *client
+	refreshClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := refreshClient.Do(req)
+	if err != nil {
+		return "", "", false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", resp.StatusCode == 400 || resp.StatusCode == 401, fmt.Errorf("token refresh returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUsageResponseBytes+1))
+	if err != nil {
+		return "", "", false, fmt.Errorf("read token refresh response: %w", err)
+	}
+	if len(body) > maxUsageResponseBytes {
+		return "", "", false, errors.New("token refresh response exceeds 1 MiB")
+	}
+	var result struct {
+		Code *int `json:"code"`
+		Data struct {
+			AccessToken  string  `json:"access_token"`
+			RefreshToken *string `json:"refresh_token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil || result.Code == nil || *result.Code != 0 || strings.TrimSpace(result.Data.AccessToken) == "" {
+		return "", "", false, errors.New("invalid token refresh response")
+	}
+	nextRefresh := refreshToken
+	if result.Data.RefreshToken != nil && strings.TrimSpace(*result.Data.RefreshToken) != "" {
+		nextRefresh = strings.TrimSpace(*result.Data.RefreshToken)
+	}
+	return strings.TrimSpace(result.Data.AccessToken), nextRefresh, false, nil
+}
+
 func doCheckinRequest(ctx context.Context, client *http.Client, method, rawURL, token string) (int, []byte, error) {
 	var bodyReader io.Reader
 	if method == http.MethodPost {
@@ -432,7 +538,7 @@ func doCheckinRequest(ctx context.Context, client *http.Client, method, rawURL, 
 	body, errRead := io.ReadAll(io.LimitReader(resp.Body, maxUsageResponseBytes+1))
 	_ = resp.Body.Close()
 	if errRead != nil {
-		return resp.StatusCode, nil, errors.New("failed to read check-in response")
+		return resp.StatusCode, nil, fmt.Errorf("failed to read check-in response: %w", errRead)
 	}
 	if len(body) > maxUsageResponseBytes {
 		return resp.StatusCode, nil, errors.New("check-in response exceeds 1 MiB")
@@ -742,6 +848,9 @@ func sanitizeCheckinText(raw, token, proxyURL string, maxLen int, extraProxies .
 			continue
 		}
 		text = strings.ReplaceAll(text, trimmedProxy, "***")
+		if escaped := url.QueryEscape(trimmedProxy); escaped != trimmedProxy {
+			text = strings.ReplaceAll(text, escaped, "***")
+		}
 		if parsed, errParse := url.Parse(trimmedProxy); errParse == nil && parsed.User != nil {
 			user := parsed.User.Username()
 			pass, hasPass := parsed.User.Password()

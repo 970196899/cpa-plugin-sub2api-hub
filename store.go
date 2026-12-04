@@ -18,7 +18,7 @@ import (
 const (
 	databaseFileName     = "sub2api-hub.db"
 	timeFormat           = time.RFC3339Nano
-	currentSchemaVersion = 6
+	currentSchemaVersion = 7
 )
 
 type store struct {
@@ -154,6 +154,8 @@ CREATE TABLE IF NOT EXISTS checkin_sites (
     detected_protocol TEXT NOT NULL DEFAULT '',
     token_cipher BLOB,
     token_fingerprint TEXT NOT NULL DEFAULT '',
+    refresh_token_cipher BLOB,
+    refresh_token_fingerprint TEXT NOT NULL DEFAULT '',
     last_status TEXT NOT NULL DEFAULT '',
     last_message TEXT NOT NULL DEFAULT '',
     last_reward REAL,
@@ -214,6 +216,8 @@ INSERT OR IGNORE INTO settings (
 		{table: "balance_history", column: "usage_query_json", statement: "ALTER TABLE balance_history ADD COLUMN usage_query_json BLOB"},
 		{table: "balance_history", column: "billing_json", statement: "ALTER TABLE balance_history ADD COLUMN billing_json BLOB"},
 		{table: "balance_history", column: "billing_error", statement: "ALTER TABLE balance_history ADD COLUMN billing_error TEXT NOT NULL DEFAULT ''"},
+		{table: "checkin_sites", column: "refresh_token_cipher", statement: "ALTER TABLE checkin_sites ADD COLUMN refresh_token_cipher BLOB"},
+		{table: "checkin_sites", column: "refresh_token_fingerprint", statement: "ALTER TABLE checkin_sites ADD COLUMN refresh_token_fingerprint TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, migration := range migrations {
 		hasColumn, errColumn := tableHasColumn(ctx, s.db, migration.table, migration.column)
@@ -1142,7 +1146,7 @@ func (s *store) queryCheckinSiteViews(ctx context.Context, siteIDs []string) ([]
 		return nil, errMap
 	}
 	query := `
-SELECT id, origin, name, enabled, protocol_mode, detected_protocol, token_cipher,
+SELECT id, origin, name, enabled, protocol_mode, detected_protocol, token_cipher, refresh_token_cipher,
        last_status, last_message, last_reward, last_unit, last_checkin_at,
        last_scheduled_slot, created_at, updated_at
 FROM checkin_sites`
@@ -1166,17 +1170,18 @@ FROM checkin_sites`
 	views := make([]CheckinSiteView, 0)
 	for rows.Next() {
 		var (
-			item          CheckinSiteView
-			enabled       int
-			tokenCipher   []byte
-			lastReward    sql.NullFloat64
-			lastCheckinAt sql.NullString
-			createdRaw    string
-			updatedRaw    string
+			item               CheckinSiteView
+			enabled            int
+			tokenCipher        []byte
+			refreshTokenCipher []byte
+			lastReward         sql.NullFloat64
+			lastCheckinAt      sql.NullString
+			createdRaw         string
+			updatedRaw         string
 		)
 		if errScan := rows.Scan(
 			&item.ID, &item.Origin, &item.Name, &enabled, &item.ProtocolMode, &item.DetectedProtocol,
-			&tokenCipher, &item.LastStatus, &item.LastMessage, &lastReward, &item.LastUnit,
+			&tokenCipher, &refreshTokenCipher, &item.LastStatus, &item.LastMessage, &lastReward, &item.LastUnit,
 			&lastCheckinAt, &item.LastScheduledSlot, &createdRaw, &updatedRaw,
 		); errScan != nil {
 			return nil, fmt.Errorf("scan check-in site view: %w", errScan)
@@ -1189,6 +1194,14 @@ FROM checkin_sites`
 			}
 			item.TokenConfigured = true
 			item.TokenHint = keyHint(token)
+		}
+		if len(refreshTokenCipher) > 0 {
+			token, errDecrypt := s.cipher.decrypt(refreshTokenCipher, siteAAD(item.ID, "checkin-refresh-token"))
+			if errDecrypt != nil {
+				return nil, fmt.Errorf("decrypt check-in refresh token for site %q: %w", item.ID, errDecrypt)
+			}
+			item.RefreshTokenConfigured = true
+			item.RefreshTokenHint = keyHint(token)
 		}
 		if lastReward.Valid {
 			val := lastReward.Float64
@@ -1228,7 +1241,7 @@ func (s *store) checkinSiteSecrets(ctx context.Context, tx *sql.Tx, siteIDs []st
 		return nil, errMap
 	}
 	query := `
-SELECT id, origin, name, enabled, protocol_mode, detected_protocol, token_cipher,
+SELECT id, origin, name, enabled, protocol_mode, detected_protocol, token_cipher, refresh_token_cipher,
        last_scheduled_slot, created_at, updated_at
 FROM checkin_sites`
 	var args []any
@@ -1242,7 +1255,7 @@ FROM checkin_sites`
 		query += " WHERE id IN (" + strings.Join(marks, ",") + ")"
 	}
 	if len(siteIDs) == 0 {
-		query += " WHERE enabled = 1 AND length(token_cipher) > 0"
+		query += " WHERE enabled = 1 AND (length(token_cipher) > 0 OR length(refresh_token_cipher) > 0)"
 		if trigger == "auto" {
 			query += " AND last_status != 'token_expired'"
 		}
@@ -1257,15 +1270,16 @@ FROM checkin_sites`
 	var out []CheckinSiteSecret
 	for rows.Next() {
 		var (
-			item        CheckinSiteSecret
-			enabled     int
-			tokenCipher []byte
-			createdRaw  string
-			updatedRaw  string
+			item               CheckinSiteSecret
+			enabled            int
+			tokenCipher        []byte
+			refreshTokenCipher []byte
+			createdRaw         string
+			updatedRaw         string
 		)
 		if errScan := rows.Scan(
 			&item.ID, &item.Origin, &item.Name, &enabled, &item.ProtocolMode, &item.DetectedProtocol,
-			&tokenCipher, &item.LastScheduledSlot, &createdRaw, &updatedRaw,
+			&tokenCipher, &refreshTokenCipher, &item.LastScheduledSlot, &createdRaw, &updatedRaw,
 		); errScan != nil {
 			return nil, fmt.Errorf("scan check-in site secret: %w", errScan)
 		}
@@ -1276,6 +1290,13 @@ FROM checkin_sites`
 				return nil, fmt.Errorf("decrypt check-in token for site %q: %w", item.ID, errDecrypt)
 			}
 			item.Token = token
+		}
+		if len(refreshTokenCipher) > 0 {
+			token, errDecrypt := s.cipher.decrypt(refreshTokenCipher, siteAAD(item.ID, "checkin-refresh-token"))
+			if errDecrypt != nil {
+				return nil, fmt.Errorf("decrypt check-in refresh token for site %q: %w", item.ID, errDecrypt)
+			}
+			item.RefreshToken = token
 		}
 		created, errCreated := time.Parse(timeFormat, createdRaw)
 		if errCreated != nil {
@@ -1320,18 +1341,20 @@ func (s *store) updateCheckinSite(ctx context.Context, update CheckinSiteUpdate)
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		enabled          int
-		protocolMode     string
-		detectedProtocol string
-		tokenCipher      []byte
-		tokenFingerprint string
-		lastStatus       string
-		lastMessage      string
+		enabled                 int
+		protocolMode            string
+		detectedProtocol        string
+		tokenCipher             []byte
+		tokenFingerprint        string
+		refreshTokenCipher      []byte
+		refreshTokenFingerprint string
+		lastStatus              string
+		lastMessage             string
 	)
 	errRow := tx.QueryRowContext(ctx, `
-SELECT enabled, protocol_mode, detected_protocol, token_cipher, token_fingerprint, last_status, last_message
+SELECT enabled, protocol_mode, detected_protocol, token_cipher, token_fingerprint, refresh_token_cipher, refresh_token_fingerprint, last_status, last_message
 FROM checkin_sites WHERE id = ?`, siteID).Scan(
-		&enabled, &protocolMode, &detectedProtocol, &tokenCipher, &tokenFingerprint, &lastStatus, &lastMessage,
+		&enabled, &protocolMode, &detectedProtocol, &tokenCipher, &tokenFingerprint, &refreshTokenCipher, &refreshTokenFingerprint, &lastStatus, &lastMessage,
 	)
 	if errors.Is(errRow, sql.ErrNoRows) {
 		return CheckinSiteView{}, errors.New("check-in site not found")
@@ -1379,14 +1402,31 @@ FROM checkin_sites WHERE id = ?`, siteID).Scan(
 		}
 	}
 
+	if update.RefreshToken != nil {
+		nextToken := strings.TrimSpace(*update.RefreshToken)
+		refreshTokenCipher = nil
+		refreshTokenFingerprint = ""
+		if nextToken != "" {
+			enc, errEnc := s.cipher.encrypt(nextToken, siteAAD(siteID, "checkin-refresh-token"))
+			if errEnc != nil {
+				return CheckinSiteView{}, fmt.Errorf("encrypt check-in refresh token: %w", errEnc)
+			}
+			refreshTokenCipher = enc
+			refreshTokenFingerprint = s.cipher.fingerprint(nextToken)
+		}
+		if lastStatus == checkinStatusTokenExpired {
+			lastStatus = ""
+			lastMessage = ""
+		}
+	}
 	now := time.Now().UTC().Format(timeFormat)
 	if _, errUpd := tx.ExecContext(ctx, `
 UPDATE checkin_sites
 SET enabled = ?, protocol_mode = ?, detected_protocol = ?, token_cipher = ?,
-    token_fingerprint = ?, last_status = ?, last_message = ?, updated_at = ?
+    token_fingerprint = ?, refresh_token_cipher = ?, refresh_token_fingerprint = ?, last_status = ?, last_message = ?, updated_at = ?
 WHERE id = ?`,
 		enabled, protocolMode, detectedProtocol, nullableBytes(tokenCipher),
-		tokenFingerprint, lastStatus, lastMessage, now, siteID,
+		tokenFingerprint, nullableBytes(refreshTokenCipher), refreshTokenFingerprint, lastStatus, lastMessage, now, siteID,
 	); errUpd != nil {
 		return CheckinSiteView{}, fmt.Errorf("update check-in site: %w", errUpd)
 	}
@@ -1401,6 +1441,36 @@ WHERE id = ?`,
 		return CheckinSiteView{}, errors.New("check-in site not found")
 	}
 	return views[0], nil
+}
+
+// 轮换与签到结果分开提交，后续签到或日志失败不能回滚新凭证。
+func (s *store) persistCheckinTokens(ctx context.Context, siteID, token, refreshToken string) error {
+	tokenCipher, err := s.cipher.encrypt(token, siteAAD(siteID, "checkin-token"))
+	if err != nil {
+		return fmt.Errorf("encrypt check-in token: %w", err)
+	}
+	var refreshCipher []byte
+	if refreshToken != "" {
+		refreshCipher, err = s.cipher.encrypt(refreshToken, siteAAD(siteID, "checkin-refresh-token"))
+		if err != nil {
+			return fmt.Errorf("encrypt check-in refresh token: %w", err)
+		}
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE checkin_sites SET token_cipher=?, token_fingerprint=?, refresh_token_cipher=?, refresh_token_fingerprint=?,
+last_status=CASE WHEN last_status='token_expired' THEN '' ELSE last_status END,
+last_message=CASE WHEN last_status='token_expired' THEN '' ELSE last_message END, updated_at=? WHERE id=?`,
+		nullableBytes(tokenCipher), s.cipher.fingerprint(token), nullableBytes(refreshCipher), s.cipher.fingerprint(refreshToken), time.Now().UTC().Format(timeFormat), siteID)
+	if err != nil {
+		return fmt.Errorf("persist check-in tokens: %w", err)
+	}
+	count, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check persisted check-in tokens: %w", err)
+	}
+	if count != 1 {
+		return errors.New("check-in site not found")
+	}
+	return nil
 }
 
 func (s *store) claimCheckinSites(ctx context.Context, slot, trigger string, ids []string) ([]CheckinSiteSecret, error) {
@@ -1422,7 +1492,7 @@ func (s *store) claimCheckinSites(ctx context.Context, slot, trigger string, ids
 	now := time.Now().UTC().Format(timeFormat)
 	var claimed []CheckinSiteSecret
 	for _, site := range candidates {
-		if site.Token == "" {
+		if site.Token == "" && site.RefreshToken == "" {
 			return nil, errors.New("check-in token is not configured")
 		}
 		id := site.ID

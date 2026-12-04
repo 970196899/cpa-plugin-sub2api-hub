@@ -553,8 +553,8 @@ PRAGMA user_version = 5;
 	defer func() { _ = storage.close() }()
 
 	var version int
-	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
-		t.Fatalf("schema version = %d, %v; want 6", version, err)
+	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
+		t.Fatalf("schema version = %d, %v; want 7", version, err)
 	}
 	settings, err := storage.settings(ctx)
 	if err != nil {
@@ -686,6 +686,229 @@ PRAGMA user_version = 5;
 		t.Fatalf("close() error = %v", err)
 	}
 	assertFilesDoNotContain(t, dataDir, []string{"tok-secret-6789", "tok-new-9999", "tok-sub-keep-1111", "tok-other-secret-2222"})
+}
+
+// 这些测试分别拦截迁移丢字段、凭证明文落盘、候选漏选与轮换只写半对凭证。
+func newCheckinRefreshStore(t *testing.T) (*store, string) {
+	t.Helper()
+	s, err := openStore(filepath.Join(t.TempDir(), dataDirectory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.close() })
+	_, err = s.replaceProviders(context.Background(), []ProviderInput{{SourceType: "codex-api-key", SourceRef: "refresh", Name: "Refresh", BaseURL: "https://refresh.example.com", APIKey: "sk-fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, err := s.checkinSiteViews(context.Background())
+	if err != nil || len(views) != 1 {
+		t.Fatalf("sites: %+v, %v", views, err)
+	}
+	return s, views[0].ID
+}
+
+func TestStoreCheckinRefreshMigration(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		t.Run(fmt.Sprint(partial), func(t *testing.T) {
+			s, id := newCheckinRefreshStore(t)
+			ctx := context.Background()
+			token, mode, enabled := "old-access-secret-1234", "zz", true
+			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Token: &token, ProtocolMode: &mode, Enabled: &enabled}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.recordCheckinResult(ctx, "migration", "manual", CheckinResult{SiteID: id, DetectedProtocol: "zz", Status: "failed", Message: "preserved"}); err != nil {
+				t.Fatal(err)
+			}
+			// 使用无新列的 v6 物理表，不以修改 user_version 冒充旧表。
+			_, err := s.db.Exec(`PRAGMA foreign_keys=OFF;
+CREATE TABLE old_sites (id TEXT PRIMARY KEY, origin TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+enabled INTEGER NOT NULL DEFAULT 0, protocol_mode TEXT NOT NULL DEFAULT 'auto', detected_protocol TEXT NOT NULL DEFAULT '',
+token_cipher BLOB, token_fingerprint TEXT NOT NULL DEFAULT '', last_status TEXT NOT NULL DEFAULT '', last_message TEXT NOT NULL DEFAULT '',
+last_reward REAL, last_unit TEXT NOT NULL DEFAULT '', last_checkin_at TEXT, last_scheduled_slot TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+INSERT INTO old_sites SELECT id,origin,name,enabled,protocol_mode,detected_protocol,token_cipher,token_fingerprint,last_status,last_message,last_reward,last_unit,last_checkin_at,'old-slot',created_at,updated_at FROM checkin_sites;
+DROP TABLE checkin_sites; ALTER TABLE old_sites RENAME TO checkin_sites; PRAGMA user_version=6; PRAGMA foreign_keys=ON;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if partial {
+				if _, err := s.db.Exec(`ALTER TABLE checkin_sites ADD COLUMN refresh_token_cipher BLOB`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := s.dataDir
+			_ = s.close()
+			for i := 0; i < 2; i++ {
+				s, err = openStore(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var version int
+				if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 7 {
+					t.Fatalf("version=%d err=%v", version, err)
+				}
+				views, err := s.checkinSiteViews(ctx)
+				if err != nil || len(views) != 1 {
+					t.Fatalf("views=%+v err=%v", views, err)
+				}
+				v := views[0]
+				if v.ID != id || !v.Enabled || !v.TokenConfigured || v.TokenHint != "****1234" || v.RefreshTokenConfigured || v.ProtocolMode != "zz" || v.DetectedProtocol != "zz" || v.LastStatus != "failed" || v.LastMessage != "preserved" || v.LastScheduledSlot != "old-slot" {
+					t.Fatalf("migration changed site: %+v", v)
+				}
+				logs, err := s.checkinLogs(ctx, id, 10, 0)
+				if err != nil || len(logs) != 1 || logs[0].Message != "preserved" {
+					t.Fatalf("logs=%+v err=%v", logs, err)
+				}
+				_ = s.close()
+			}
+		})
+	}
+}
+
+func TestStoreCheckinRefreshSecrets(t *testing.T) {
+	s, id := newCheckinRefreshStore(t)
+	ctx := context.Background()
+	access, refresh := "access-private-1234", "refresh-private-9876"
+	v, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Token: &access, RefreshToken: &refresh})
+	if err != nil || !v.RefreshTokenConfigured || v.RefreshTokenHint != "****9876" {
+		t.Fatalf("view=%+v err=%v", v, err)
+	}
+	var encrypted []byte
+	var fp string
+	if err := s.db.QueryRow(`SELECT refresh_token_cipher,refresh_token_fingerprint FROM checkin_sites WHERE id=?`, id).Scan(&encrypted, &fp); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := s.cipher.decrypt(encrypted, siteAAD(id, "checkin-refresh-token"))
+	if err != nil || plain != refresh || fp != s.cipher.fingerprint(refresh) {
+		t.Fatal("refresh encryption/fingerprint mismatch")
+	}
+	if _, err := s.cipher.decrypt(encrypted, siteAAD(id, "checkin-token")); err == nil {
+		t.Fatal("wrong AAD accepted")
+	}
+	v, err = s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id})
+	if err != nil || !v.RefreshTokenConfigured {
+		t.Fatalf("nil update cleared refresh: %+v %v", v, err)
+	}
+	for _, field := range []string{"token", "refresh"} {
+		if err := s.recordCheckinResult(ctx, "expired", "manual", CheckinResult{SiteID: id, Status: "token_expired", DetectedProtocol: "zz"}); err != nil {
+			t.Fatal(err)
+		}
+		blank := "  "
+		u := CheckinSiteUpdate{SiteID: id}
+		if field == "token" {
+			u.Token = &blank
+		} else {
+			u.RefreshToken = &blank
+		}
+		v, err = s.updateCheckinSite(ctx, u)
+		if err != nil || v.LastStatus != "" || v.DetectedProtocol != "zz" {
+			t.Fatalf("reset: %+v %v", v, err)
+		}
+		if field == "token" && !v.RefreshTokenConfigured {
+			t.Fatal("cleared other credential")
+		}
+	}
+	short := "abc"
+	v, err = s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, RefreshToken: &short})
+	if err != nil || v.RefreshTokenHint != "****" {
+		t.Fatalf("short hint: %+v %v", v, err)
+	}
+	encoded, _ := json.Marshal(v)
+	if strings.Contains(string(encoded), refresh) || strings.Contains(string(encoded), access) {
+		t.Fatal("view leaked credential")
+	}
+	assertFilesDoNotContain(t, s.dataDir, []string{access, refresh})
+}
+
+func TestStoreCheckinRefreshCandidates(t *testing.T) {
+	for _, trigger := range []string{"manual", "auto", "single"} {
+		t.Run(trigger, func(t *testing.T) {
+			s, id := newCheckinRefreshStore(t)
+			ctx := context.Background()
+			enabled, refresh := true, "refresh-only-1234"
+			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			actual := trigger
+			if trigger == "single" {
+				ids = []string{id}
+				actual = "manual"
+			}
+			claimed, err := s.claimCheckinSites(ctx, "one", actual, ids)
+			if err != nil || len(claimed) != 1 || claimed[0].Token != "" || claimed[0].RefreshToken != refresh {
+				t.Fatalf("refresh-only omitted: %+v %v", claimed, err)
+			}
+			again, _ := s.claimCheckinSites(ctx, "one", actual, ids)
+			if len(again) != 0 {
+				t.Fatal("duplicate minute")
+			}
+			if err := s.recordCheckinResult(ctx, "exp", "auto", CheckinResult{SiteID: id, Status: "token_expired"}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.claimCheckinSites(ctx, "two", "auto", nil); err != nil || len(got) != 0 {
+				t.Fatalf("expired auto: %+v %v", got, err)
+			}
+			if got, err := s.claimCheckinSites(ctx, "two", "manual", nil); err != nil || len(got) != 1 {
+				t.Fatalf("expired manual: %+v %v", got, err)
+			}
+			enabled = false
+			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.claimCheckinSites(ctx, "three", "manual", nil); err != nil || len(got) != 0 {
+				t.Fatalf("disabled: %+v %v", got, err)
+			}
+			empty := ""
+			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, RefreshToken: &empty}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.claimCheckinSites(ctx, "four", "manual", []string{id}); err == nil {
+				t.Fatal("empty credentials accepted")
+			}
+		})
+	}
+}
+
+func TestStoreCheckinRefreshRotationAtomic(t *testing.T) {
+	s, id := newCheckinRefreshStore(t)
+	ctx := context.Background()
+	if err := s.persistCheckinTokens(ctx, id, "new-access-1234", "new-refresh-9876"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.persistCheckinTokens(ctx, "missing", "a", "r"); err == nil {
+		t.Fatal("missing site accepted")
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_rotation BEFORE UPDATE OF refresh_token_cipher ON checkin_sites BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.persistCheckinTokens(ctx, id, "discarded-access", "discarded-refresh"); err == nil {
+		t.Fatal("write failure hidden")
+	}
+	if err := s.recordCheckinResult(ctx, "failed", "manual", CheckinResult{SiteID: id, Status: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := s.dataDir
+	_ = s.close()
+	var err error
+	s, err = openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := s.checkinSiteSecrets(ctx, tx, []string{id}, "manual")
+	_ = tx.Rollback()
+	if err != nil || len(secrets) != 1 || secrets[0].Token != "new-access-1234" || secrets[0].RefreshToken != "new-refresh-9876" {
+		t.Fatalf("rotation lost: %+v %v", secrets, err)
+	}
+	var a, r string
+	if err := s.db.QueryRow(`SELECT token_fingerprint,refresh_token_fingerprint FROM checkin_sites WHERE id=?`, id).Scan(&a, &r); err != nil || a != s.cipher.fingerprint("new-access-1234") || r != s.cipher.fingerprint("new-refresh-9876") {
+		t.Fatal("rotation fingerprints incorrect")
+	}
+	assertFilesDoNotContain(t, dir, []string{"new-access-1234", "new-refresh-9876", "discarded-access", "discarded-refresh"})
 }
 
 func TestStoreCheckinLogsBoundedAt500(t *testing.T) {

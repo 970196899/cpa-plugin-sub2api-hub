@@ -227,30 +227,33 @@ type CheckinSiteSecret struct {
 	ProtocolMode      string
 	DetectedProtocol  string
 	Token             string
+	RefreshToken      string
 	LastScheduledSlot string
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
 
 type CheckinSiteView struct {
-	ID                string     `json:"id"`
-	Origin            string     `json:"origin"`
-	Name              string     `json:"name"`
-	ProviderIDs       []string   `json:"provider_ids"`
-	ProviderNames     []string   `json:"provider_names"`
-	Enabled           bool       `json:"enabled"`
-	ProtocolMode      string     `json:"protocol_mode"`
-	DetectedProtocol  string     `json:"detected_protocol,omitempty"`
-	TokenConfigured   bool       `json:"token_configured"`
-	TokenHint         string     `json:"token_hint,omitempty"`
-	LastStatus        string     `json:"last_status,omitempty"`
-	LastMessage       string     `json:"last_message,omitempty"`
-	LastReward        *float64   `json:"last_reward,omitempty"`
-	LastUnit          string     `json:"last_unit,omitempty"`
-	LastCheckinAt     *time.Time `json:"last_checkin_at,omitempty"`
-	LastScheduledSlot string     `json:"last_scheduled_slot,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	ID                     string     `json:"id"`
+	Origin                 string     `json:"origin"`
+	Name                   string     `json:"name"`
+	ProviderIDs            []string   `json:"provider_ids"`
+	ProviderNames          []string   `json:"provider_names"`
+	Enabled                bool       `json:"enabled"`
+	ProtocolMode           string     `json:"protocol_mode"`
+	DetectedProtocol       string     `json:"detected_protocol,omitempty"`
+	TokenConfigured        bool       `json:"token_configured"`
+	TokenHint              string     `json:"token_hint,omitempty"`
+	RefreshTokenConfigured bool       `json:"refresh_token_configured"`
+	RefreshTokenHint       string     `json:"refresh_token_hint,omitempty"`
+	LastStatus             string     `json:"last_status,omitempty"`
+	LastMessage            string     `json:"last_message,omitempty"`
+	LastReward             *float64   `json:"last_reward,omitempty"`
+	LastUnit               string     `json:"last_unit,omitempty"`
+	LastCheckinAt          *time.Time `json:"last_checkin_at,omitempty"`
+	LastScheduledSlot      string     `json:"last_scheduled_slot,omitempty"`
+	CreatedAt              time.Time  `json:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
 type CheckinSiteUpdate struct {
@@ -258,6 +261,7 @@ type CheckinSiteUpdate struct {
 	Enabled      *bool   `json:"enabled,omitempty"`
 	ProtocolMode *string `json:"protocol_mode,omitempty"`
 	Token        *string `json:"token,omitempty"`
+	RefreshToken *string `json:"refresh_token,omitempty"`
 }
 
 type CheckinLogEntry struct {

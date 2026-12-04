@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -383,6 +385,413 @@ func (e *testCheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 	}
 }
 
+func TestCheckinRotationIntegration(t *testing.T) {
+	t.Run("batch tokens stay with their own site", func(t *testing.T) {
+		app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+		ctx := context.Background()
+		var providers []ProviderInput
+		for i := 0; i < 2; i++ {
+			label := fmt.Sprint(i)
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					fmt.Fprintf(w, `{"code":0,"data":{"access_token":"access-%s","refresh_token":"refresh-%s"}}`, label, label)
+					return
+				}
+				if r.Header.Get("Authorization") != "Bearer access-"+label {
+					t.Error("cross-site access token")
+				}
+				fmt.Fprint(w, `{"code":0,"data":{"checked_in":true}}`)
+			}))
+			defer s.Close()
+			providers = append(providers, ProviderInput{SourceType: "codex-api-key", SourceRef: label, Name: label, BaseURL: s.URL, APIKey: "fixture"})
+		}
+		if _, err := app.replaceProviders(ctx, providers); err != nil {
+			t.Fatal(err)
+		}
+		sites, err := app.store.checkinSiteViews(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range sites {
+			enabled, refresh := true, "original-"+s.Name
+			if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: s.ID, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, done, err := app.startCheckinWithDone(ctx, "manual", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, done)
+		tx, err := app.store.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secrets, err := app.store.checkinSiteSecrets(ctx, tx, nil, "manual")
+		_ = tx.Rollback()
+		if err != nil || len(secrets) != 2 {
+			t.Fatal("batch incomplete")
+		}
+		for _, s := range secrets {
+			if s.Token != "access-"+s.Name || s.RefreshToken != "refresh-"+s.Name {
+				t.Fatal("cross-site rotation")
+			}
+		}
+	})
+	t.Run("close cancels network after durable rotation", func(t *testing.T) {
+		arrived := make(chan struct{})
+		var reached atomic.Bool
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			if r.URL.Path == "/api/v1/auth/refresh" {
+				fmt.Fprint(w, `{"code":0,"data":{"access_token":"access-close","refresh_token":"refresh-close"}}`)
+				return
+			}
+			reached.Store(true)
+			close(arrived)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+				t.Error("close did not cancel network")
+			}
+		}))
+		defer s.Close()
+		app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+		ctx := context.Background()
+		if _, err := app.replaceProviders(ctx, []ProviderInput{{SourceType: "codex-api-key", SourceRef: "close", Name: "Close", BaseURL: s.URL, APIKey: "fixture"}}); err != nil {
+			t.Fatal(err)
+		}
+		sites, _ := app.store.checkinSiteViews(ctx)
+		id := sites[0].ID
+		enabled, refresh := true, "original-close"
+		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
+			t.Fatal(err)
+		}
+		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-arrived:
+		case <-time.After(2 * time.Second):
+			t.Fatal("rotation did not reach check-in")
+		}
+		if err := app.close(); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, done)
+		reopened, err := openStore(app.dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.close()
+		tx, err := reopened.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secrets, err := reopened.checkinSiteSecrets(ctx, tx, []string{id}, "manual")
+		_ = tx.Rollback()
+		if !reached.Load() || err != nil || len(secrets) != 1 || secrets[0].RefreshToken != "refresh-close" {
+			t.Fatal("close lost rotation")
+		}
+	})
+	for _, mode := range []string{"manual-all", "auto", "post500", "post401", "cancel", "log-failure"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			var app *application
+			var id string
+			var persistedBeforeRequest atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"rotated-access-1234","refresh_token":"rotated-refresh-9876"}}`)
+					return
+				}
+				if r.URL.Path != "/api/v1/user/checkin" {
+					http.NotFound(w, r)
+					return
+				}
+				var cipher []byte
+				if err := app.store.db.QueryRow(`SELECT refresh_token_cipher FROM checkin_sites WHERE id=?`, id).Scan(&cipher); err != nil {
+					t.Error(err)
+				}
+				plain, err := app.store.cipher.decrypt(cipher, siteAAD(id, "checkin-refresh-token"))
+				if err != nil || plain != "rotated-refresh-9876" {
+					t.Error("new request preceded durable rotation")
+				} else {
+					persistedBeforeRequest.Store(true)
+				}
+				if r.Header.Get("Authorization") != "Bearer rotated-access-1234" {
+					t.Error("wrong access token")
+				}
+				if mode == "cancel" {
+					app.cancel()
+					return
+				}
+				if r.Method == "GET" {
+					fmt.Fprint(w, `{"code":0,"data":{"checked_in":false}}`)
+					return
+				}
+				if mode == "post500" {
+					w.WriteHeader(500)
+					return
+				}
+				if mode == "post401" {
+					w.WriteHeader(401)
+					return
+				}
+				fmt.Fprint(w, `{"code":0,"data":{"reward":1}}`)
+			}))
+			defer server.Close()
+			clock := &testClock{now: time.Date(2026, 12, 4, 8, 30, 0, 0, time.UTC)}
+			prober := &testProber{started: make(chan ProviderSecret, 4)}
+			var err error
+			app, err = newApplicationWithDeps(t.TempDir(), prober, nil, clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer app.close()
+			if _, err := app.replaceProviders(ctx, []ProviderInput{{SourceType: "codex-api-key", SourceRef: "rotation", Name: "Rotation", BaseURL: server.URL, APIKey: "fixture-key"}}); err != nil {
+				t.Fatal(err)
+			}
+			sites, err := app.store.checkinSiteViews(ctx)
+			if err != nil || len(sites) != 1 {
+				t.Fatal("site missing")
+			}
+			id = sites[0].ID
+			enabled, refresh := true, "original-refresh-1234"
+			if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "log-failure" {
+				if _, err := app.store.db.Exec(`CREATE TRIGGER reject_log BEFORE INSERT ON checkin_logs BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var done <-chan struct{}
+			if mode == "auto" {
+				times, tz := []string{"08:30"}, "UTC"
+				if _, err := app.store.updateSettings(ctx, SettingsUpdate{CheckinAutoEnabled: &enabled, CheckinScheduleTimes: &times, CheckinTimezone: &tz}); err != nil {
+					t.Fatal(err)
+				}
+				var ran bool
+				done, ran = app.runCheckinTick(clock.Now())
+				if !ran {
+					t.Fatal("refresh-only schedule omitted")
+				}
+			} else {
+				var ids []string
+				if mode != "manual-all" {
+					ids = []string{id}
+				}
+				_, done, err = app.startCheckinWithDone(ctx, "manual", ids, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitDone(t, done)
+			if !persistedBeforeRequest.Load() {
+				t.Fatal("rotation never reached real check-in")
+			}
+			if mode == "manual-all" || mode == "auto" {
+				select {
+				case <-prober.started:
+				case <-time.After(2 * time.Second):
+					t.Fatal("success did not trigger balance follow-up")
+				}
+			} else {
+				prober.mu.Lock()
+				n := len(prober.calls)
+				prober.mu.Unlock()
+				if n != 0 {
+					t.Fatal("failed check-in triggered balance follow-up")
+				}
+			}
+			dir := app.dataDir
+			if err := app.close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := openStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.close()
+			tx, err := reopened.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret, err := reopened.checkinSiteSecrets(ctx, tx, []string{id}, "manual")
+			_ = tx.Rollback()
+			if err != nil || len(secret) != 1 || secret[0].Token != "rotated-access-1234" || secret[0].RefreshToken != "rotated-refresh-9876" {
+				t.Fatal("rotation lost after reopening")
+			}
+			assertFilesDoNotContain(t, dir, []string{"original-refresh-1234", "rotated-access-1234", "rotated-refresh-9876"})
+		})
+	}
+	t.Run("global exclusion and next rotation", func(t *testing.T) {
+		ctx := context.Background()
+		arrived, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		defer once.Do(func() { close(release) })
+		var count atomic.Int32
+		var receivedMu sync.Mutex
+		var received []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/auth/refresh" {
+				body, _ := io.ReadAll(r.Body)
+				var payload map[string]string
+				_ = json.Unmarshal(body, &payload)
+				receivedMu.Lock()
+				received = append(received, payload["refresh_token"])
+				receivedMu.Unlock()
+				if count.Add(1) == 1 {
+					close(arrived)
+					select {
+					case <-release:
+					case <-time.After(2 * time.Second):
+						t.Error("release not signaled")
+						return
+					}
+				}
+				fmt.Fprint(w, `{"code":0,"data":{"access_token":"new-access","refresh_token":"new-refresh"}}`)
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer new-access" {
+				w.WriteHeader(401)
+				return
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"checked_in":true}}`)
+		}))
+		defer server.Close()
+		clock := &testClock{now: time.Date(2026, 12, 4, 8, 30, 0, 0, time.UTC)}
+		app := newTestApplicationWithDeps(t, &testProber{}, nil, clock.Now)
+		if _, err := app.replaceProviders(ctx, []ProviderInput{{SourceType: "codex-api-key", SourceRef: "a", Name: "A", BaseURL: server.URL, APIKey: "a"}, {SourceType: "codex-api-key", SourceRef: "b", Name: "B", BaseURL: "https://other.example", APIKey: "b"}}); err != nil {
+			t.Fatal(err)
+		}
+		sites, err := app.store.checkinSiteViews(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id, other string
+		for _, s := range sites {
+			if s.Origin == server.URL {
+				id = s.ID
+			} else {
+				other = s.ID
+			}
+		}
+		enabled, refresh := true, "original-refresh"
+		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
+			t.Fatal(err)
+		}
+		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-arrived:
+		case <-time.After(2 * time.Second):
+			t.Fatal("refresh not started")
+		}
+		for _, ids := range [][]string{{id}, {other}, nil} {
+			if _, err := app.startCheckin(ctx, "manual", ids); !errors.Is(err, errCheckinRunning) {
+				t.Fatal("concurrent start accepted", err)
+			}
+		}
+		if _, ran := app.runCheckinTick(clock.Now()); ran {
+			t.Fatal("concurrent schedule accepted")
+		}
+		for _, field := range []string{"token", "refresh_token"} {
+			for _, v := range []string{"manual-new", ""} {
+				body, _ := json.Marshal(map[string]string{"site_id": id, field: v})
+				response := handleManagement(app, managementRequest{Method: "PUT", Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: body})
+				if response.StatusCode != 409 {
+					t.Fatalf("concurrent update=%d", response.StatusCode)
+				}
+			}
+		}
+		once.Do(func() { close(release) })
+		waitDone(t, done)
+		clock.Set(clock.Now().Add(time.Minute))
+		stale := "stale"
+		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Token: &stale}); err != nil {
+			t.Fatal(err)
+		}
+		_, done, err = app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, done)
+		receivedMu.Lock()
+		defer receivedMu.Unlock()
+		if len(received) != 2 || received[0] != "original-refresh" || received[1] != "new-refresh" {
+			t.Fatalf("rotation reused stale refresh: %v", received)
+		}
+		manual := "hand-replaced"
+		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, RefreshToken: &manual}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var refreshCalls, getCalls, postCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/refresh":
+			refreshCalls.Add(1)
+			_, _ = w.Write([]byte(`{"code":0,"data":{"access_token":"rotated-access-1234","refresh_token":"rotated-refresh-9876"}}`))
+		case "/api/v1/user/checkin":
+			if r.Method == http.MethodGet {
+				getCalls.Add(1)
+				_, _ = w.Write([]byte(`{"code":0,"data":{"checked_in":false}}`))
+			} else {
+				postCalls.Add(1)
+				_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{"reward":1}}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app, err := newApplicationWithDeps(t.TempDir(), &testProber{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.close() }()
+	if _, err := app.replaceProviders(context.Background(), []ProviderInput{{
+		SourceType: "codex-api-key", SourceRef: "refresh-integration", Name: "Refresh Integration", BaseURL: server.URL, APIKey: "sk-fixture",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := app.state(context.Background())
+	if err != nil || len(state.CheckinSites) != 1 {
+		t.Fatalf("state sites=%+v err=%v", state.CheckinSites, err)
+	}
+	enabled := true
+	refreshToken := "original-refresh-1234"
+	if _, err := app.updateCheckinSite(context.Background(), CheckinSiteUpdate{SiteID: state.CheckinSites[0].ID, Enabled: &enabled, RefreshToken: &refreshToken}); err != nil {
+		t.Fatal(err)
+	}
+	_, done, err := app.startCheckinWithDone(context.Background(), "manual", []string{state.CheckinSites[0].ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, done)
+	if refreshCalls.Load() != 1 || getCalls.Load() != 1 || postCalls.Load() != 1 {
+		t.Fatalf("request counts refresh=%d get=%d post=%d", refreshCalls.Load(), getCalls.Load(), postCalls.Load())
+	}
+	tx, err := app.store.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := app.store.checkinSiteSecrets(context.Background(), tx, []string{state.CheckinSites[0].ID}, "manual")
+	_ = tx.Rollback()
+	if err != nil || len(secrets) != 1 {
+		t.Fatalf("secrets=%+v err=%v", secrets, err)
+	}
+	if secrets[0].Token != "rotated-access-1234" || secrets[0].RefreshToken != "rotated-refresh-9876" {
+		t.Fatalf("rotated secrets=%+v", secrets[0])
+	}
+}
+
 func TestCheckinSettingsValidationAndTimezoneFallback(t *testing.T) {
 	app := newTestApplication(t, &testProber{})
 	for _, badTimes := range [][]string{
@@ -741,7 +1150,7 @@ func TestCheckinSchedulerMultiTimesAndSameMinuteDedupeAcrossRestart(t *testing.T
 }
 
 func TestCheckinPreparationFailureKeepsMinuteAvailable(t *testing.T) {
-	for _, field := range []string{"proxy_cipher", "token_cipher"} {
+	for _, field := range []string{"proxy_cipher", "token_cipher", "refresh_token_cipher"} {
 		t.Run(field, func(t *testing.T) {
 			ctx := t.Context()
 			exec := &testCheckinExecutor{}
@@ -758,7 +1167,7 @@ func TestCheckinPreparationFailureKeepsMinuteAvailable(t *testing.T) {
 				t.Fatal(err)
 			}
 			table := "providers"
-			if field == "token_cipher" {
+			if field != "proxy_cipher" {
 				table = "checkin_sites"
 			}
 			var original []byte

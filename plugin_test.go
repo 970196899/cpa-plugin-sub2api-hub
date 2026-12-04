@@ -534,6 +534,96 @@ func TestManagementStateDoesNotExposeSecrets(t *testing.T) {
 	assertFilesDoNotContain(t, app.dataDir, secrets)
 }
 
+func TestManagementCheckinRefreshTokenLifecycleAndRedaction(t *testing.T) {
+	oldAccess, oldRefresh, newAccess, newRefresh := "management-old-access", "management-old-refresh", "management-new-access", "management-new-refresh"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/refresh" {
+			json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"access_token": newAccess, "refresh_token": newRefresh}})
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+newAccess {
+			w.WriteHeader(401)
+			return
+		}
+		if r.Method == "GET" {
+			w.Write([]byte(`{"code":0,"data":{"checked_in":false}}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": strings.Join([]string{oldAccess, oldRefresh, newAccess, newRefresh}, " ")})
+	}))
+	defer server.Close()
+	app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+	ctx := context.Background()
+	if _, err := app.replaceProviders(ctx, []ProviderInput{{SourceType: "codex-api-key", SourceRef: "r", Name: "Site", BaseURL: server.URL, APIKey: "fixture-key"}}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := app.store.checkinSiteViews(ctx)
+	if err != nil || len(sites) != 1 {
+		t.Fatal("missing site")
+	}
+	id := sites[0].ID
+	put := func(patch map[string]any) managementResponse {
+		patch["site_id"] = id
+		body, _ := json.Marshal(patch)
+		return handleManagement(app, managementRequest{Method: "PUT", Path: "/v0/management" + apiPathPrefix + "/checkin/site", Body: body})
+	}
+	// 旧客户端仍能设置协议，普通更新不得覆盖该选择。
+	if resp := put(map[string]any{"protocol_mode": "zz"}); resp.StatusCode != 200 {
+		t.Fatal("zz no longer accepted")
+	}
+	longRefresh := strings.Repeat("refresh-long-", 750)
+	resp := put(map[string]any{"enabled": true, "refresh_token": longRefresh})
+	if resp.StatusCode != 200 || bytes.Contains(resp.Body, []byte(longRefresh)) {
+		t.Fatal("long refresh rejected or exposed")
+	}
+	var payload struct {
+		Site CheckinSiteView `json:"site"`
+	}
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.Site.RefreshTokenConfigured || payload.Site.ProtocolMode != "zz" || payload.Site.TokenConfigured {
+		t.Fatalf("refresh-only view=%+v", payload.Site)
+	}
+	if resp := put(map[string]any{"protocol_mode": "invalid"}); resp.StatusCode != 400 {
+		t.Fatal("invalid protocol accepted")
+	}
+	if resp := put(map[string]any{"protocol_mode": "auto", "token": oldAccess, "refresh_token": oldRefresh}); resp.StatusCode != 200 {
+		t.Fatal("credentials rejected")
+	}
+	_, done, err := app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, done)
+	state, err := app.state(ctx)
+	if err != nil || state.CheckinSites[0].LastStatus != "success" || state.CheckinSites[0].TokenHint != "****cess" || state.CheckinSites[0].RefreshTokenHint != "****resh" {
+		t.Fatalf("rotation not applied: %+v %v", state.CheckinSites, err)
+	}
+	for _, path := range []string{"/state", "/checkin/logs"} {
+		resp := handleManagement(app, managementRequest{Method: "GET", Path: "/v0/management" + apiPathPrefix + path})
+		if resp.StatusCode != 200 {
+			t.Fatal("read failed")
+		}
+		for _, secret := range []string{oldAccess, oldRefresh, newAccess, newRefresh, longRefresh} {
+			if bytes.Contains(resp.Body, []byte(secret)) {
+				t.Fatal("management response leaked credential")
+			}
+		}
+	}
+	resp = put(map[string]any{"refresh_token": ""})
+	if resp.StatusCode != 200 {
+		t.Fatal("clear failed")
+	}
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Site.RefreshTokenConfigured || !payload.Site.TokenConfigured {
+		t.Fatal("refresh clear affected wrong token")
+	}
+	assertFilesDoNotContain(t, app.dataDir, []string{oldAccess, oldRefresh, newAccess, newRefresh, longRefresh})
+}
+
 func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
 	release := make(chan struct{})
 	exec := &testCheckinExecutor{release: release, started: make(chan CheckinSiteSecret, 4)}
@@ -726,8 +816,8 @@ func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
 	if resourceFullPath != "/v0/resource/plugins/sub2api-hub/open" {
 		t.Fatalf("resourceFullPath = %q", resourceFullPath)
 	}
-	if !strings.HasPrefix(pluginVersion, "0.3.3.4") {
-		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.4", pluginVersion)
+	if !strings.HasPrefix(pluginVersion, "0.3.3.5") {
+		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.5", pluginVersion)
 	}
 
 	rawRegistry, err := os.ReadFile("registry.json")

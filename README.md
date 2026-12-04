@@ -26,13 +26,15 @@ CPA cannot place plugin-owned cards on its existing home dashboard. Balances are
 
 ## Daily check-in
 
-Select providers in **Provider Configuration**, then open **Daily Check-in**. Providers with the same scheme, host, and effective port share one site and one web login token. Enter the site's Bearer token and save it. The plugin encrypts it with AES-256-GCM and shows a masked hint after saving.
+Select providers in **Provider Configuration**, then open **Daily Check-in**. Providers with the same scheme, host, and effective port share one site and its login and refresh tokens. Enter either a web login Bearer token or an optional refresh token (`refresh_token`); a refresh token alone is sufficient. Both are encrypted with AES-256-GCM, and the page only shows masked hints after saving.
 
-Use **Check in now** for a single site. To include a site in **Check in all** and scheduled runs, enable it on its card and save. Protocol detection is automatic by default. You can also choose any of the three protocols manually.
+Site switches save immediately. Token fields automatically save on paste, Enter, or blur, then clear their plaintext; leaving a field blank preserves the saved value. Separate clear buttons remove each token. Failed saves restore the latest input for retry. **Check in now** and **Check in all** wait for pending inputs to save before starting. Enable a site to include it in bulk and scheduled runs. Detection uses the existing four protocols automatically; the backend still accepts `protocol_mode` for older clients.
 
 Enable scheduled check-in to run daily at `08:30` and `12:05`, or enter your own times. A blank check-in timezone inherits the cleanup timezone, then the usage timezone, then server local time. Each run checks the site's current status, so a second run can pick up a midday reset. A successful claim refreshes the balances of the linked providers. The log retains the latest 500 records across all sites.
 
-Manual and scheduled runs share a per-site minute limit, including across plugin restarts. If all requested sites have already run in the current minute, a manual request returns `409`; it can be retried the next minute. After `401`, scheduled runs skip that site until its token is updated.
+During check-in, an absent login token or an HTTP `401` triggers at most one `POST /api/v1/auth/refresh` when a refresh token is configured. The new login token and any rotated refresh token are persisted before retrying the original request, even if check-in later fails. Refresh HTTP `400/401` marks the tokens expired and pauses scheduled attempts until either token is updated; `5xx`, timeouts, and network failures retain the original refresh token for later attempts. There is no background refresh polling or password login.
+
+Manual and scheduled runs share a per-site minute limit, including across plugin restarts. If all requested sites have already run in the current minute, a manual request returns `409`; it can be retried the next minute. Without a refresh token, login HTTP `401` keeps the existing expired-token behavior.
 
 ## Plugin Store
 
@@ -138,7 +140,7 @@ Go 1.26+, CGO, a C compiler for the target platform, and **Node.js 24+** (for fr
 make test
 make vet
 make build
-make package VERSION=0.3.3.4
+make package VERSION=0.3.3.5
 ```
 
 Release archives contain one dynamic library at the zip root and a matching SHA-256 file. Tags matching `v*` trigger GitHub Actions builds for Linux, macOS, Windows, and FreeBSD, followed by a GitHub Release.

@@ -79,7 +79,7 @@
     .checkin-site-providers{margin-top:6px;color:var(--text-secondary);font-size:12px}
     .checkin-site-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .status-pill.warn{color:var(--warning)!important;border-color:color-mix(in srgb,var(--warning) 42%,var(--line))}
-    .checkin-site-controls{display:grid;grid-template-columns:auto minmax(180px,260px) minmax(240px,1fr) auto;gap:12px;align-items:end;margin-top:14px}
+    .checkin-site-controls{display:grid;grid-template-columns:auto minmax(240px,1fr) minmax(240px,1fr) auto;gap:12px;align-items:end;margin-top:14px}
     .checkin-token-row{display:grid;grid-template-columns:minmax(150px,1fr) auto auto;gap:8px;align-items:center}
     .checkin-site-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--monitor-border);font-size:12px;color:var(--text-secondary)}
     .checkin-logs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
@@ -564,6 +564,12 @@
       "checkin.protocolZZ": "ZZ 协议",
       "checkin.detectedLabel": "已识别：{protocol}",
       "checkin.detectedUnknown": "待首次探测",
+      "checkin.refreshTokenLabel": "刷新令牌（可选）",
+      "checkin.refreshTokenPlaceholder": "粘贴刷新令牌后自动加密保存",
+      "checkin.refreshTokenConfigured": "已配置 {hint}（输入新值可替换）",
+      "checkin.clearRefreshToken": "清除刷新令牌",
+      "checkin.refreshTokenCleared": "已清除 {name} 的刷新令牌",
+      "checkin.saveFailed": "自动保存失败，输入已恢复，请重试",
       "checkin.tokenLabel": "网页登录 Bearer 令牌",
       "checkin.tokenPlaceholder": "输入网页登录令牌（仅加密保存）",
       "checkin.tokenConfigured": "已配置令牌：{hint}",
@@ -594,7 +600,7 @@
       "checkin.triggerManual": "手动",
       "checkin.triggerAuto": "定时",
       "checkin.errorScheduleTimes": "请至少输入一个有效时刻，使用 24 小时制 HH:MM",
-      "checkin.errorTokenRequired": "请先输入并保存该站点的网页登录令牌",
+      "checkin.errorTokenRequired": "请至少输入登录令牌或刷新令牌中的一项",
       "checkin.errorAlreadyRunning": "已有签到任务正在运行，请稍候"
     },
     "zh-TW": {
@@ -886,6 +892,12 @@
       "checkin.protocolZZ": "ZZ 協定",
       "checkin.detectedLabel": "已識別：{protocol}",
       "checkin.detectedUnknown": "待首次探測",
+      "checkin.refreshTokenLabel": "更新權杖（選填）",
+      "checkin.refreshTokenPlaceholder": "貼上更新權杖後自動加密儲存",
+      "checkin.refreshTokenConfigured": "已設定 {hint}（輸入新值可取代）",
+      "checkin.clearRefreshToken": "清除更新權杖",
+      "checkin.refreshTokenCleared": "已清除 {name} 的更新權杖",
+      "checkin.saveFailed": "自動儲存失敗，已還原輸入，請重試",
       "checkin.tokenLabel": "網頁登入 Bearer 權杖",
       "checkin.tokenPlaceholder": "輸入網頁登入權杖（僅加密儲存）",
       "checkin.tokenConfigured": "已設定權杖：{hint}",
@@ -916,7 +928,7 @@
       "checkin.triggerManual": "手動",
       "checkin.triggerAuto": "定時",
       "checkin.errorScheduleTimes": "請至少輸入一個有效時刻，使用 24 小時制 HH:MM",
-      "checkin.errorTokenRequired": "請先輸入並儲存該站點的網頁登入權杖",
+      "checkin.errorTokenRequired": "請至少輸入登入權杖或更新權杖其中一項",
       "checkin.errorAlreadyRunning": "已有簽到工作正在執行，請稍候"
     },
     "en": {
@@ -1208,6 +1220,12 @@
       "checkin.protocolZZ": "ZZ protocol",
       "checkin.detectedLabel": "Detected: {protocol}",
       "checkin.detectedUnknown": "Pending detection",
+      "checkin.refreshTokenLabel": "Refresh token (optional)",
+      "checkin.refreshTokenPlaceholder": "Paste a refresh token to save it encrypted automatically",
+      "checkin.refreshTokenConfigured": "Configured {hint} (enter a new value to replace)",
+      "checkin.clearRefreshToken": "Clear refresh token",
+      "checkin.refreshTokenCleared": "Cleared the refresh token for {name}",
+      "checkin.saveFailed": "Automatic save failed. Your input was restored; please retry.",
       "checkin.tokenLabel": "Web login Bearer token",
       "checkin.tokenPlaceholder": "Enter web login token (stored encrypted)",
       "checkin.tokenConfigured": "Token configured: {hint}",
@@ -1238,7 +1256,7 @@
       "checkin.triggerManual": "Manual",
       "checkin.triggerAuto": "Scheduled",
       "checkin.errorScheduleTimes": "Enter at least one valid time in 24-hour HH:MM format",
-      "checkin.errorTokenRequired": "Enter and save a web login token for this site first",
+      "checkin.errorTokenRequired": "Enter at least a login token or a refresh token",
       "checkin.errorAlreadyRunning": "A check-in task is already running"
     },
     "ru": {
@@ -1530,6 +1548,12 @@
       "checkin.protocolZZ": "Протокол ZZ",
       "checkin.detectedLabel": "Определён: {protocol}",
       "checkin.detectedUnknown": "Ожидает определения",
+      "checkin.refreshTokenLabel": "Токен обновления (необязательно)",
+      "checkin.refreshTokenPlaceholder": "Вставьте токен обновления для автоматического сохранения в зашифрованном виде",
+      "checkin.refreshTokenConfigured": "Настроен {hint} (введите новое значение для замены)",
+      "checkin.clearRefreshToken": "Очистить токен обновления",
+      "checkin.refreshTokenCleared": "Токен обновления для {name} удалён",
+      "checkin.saveFailed": "Не удалось сохранить автоматически. Ввод восстановлен; повторите попытку.",
       "checkin.tokenLabel": "Веб-токен Bearer",
       "checkin.tokenPlaceholder": "Введите веб-токен (хранится зашифрованно)",
       "checkin.tokenConfigured": "Токен настроен: {hint}",
@@ -1560,7 +1584,7 @@
       "checkin.triggerManual": "Вручную",
       "checkin.triggerAuto": "По расписанию",
       "checkin.errorScheduleTimes": "Укажите хотя бы одно время в 24-часовом формате ЧЧ:ММ",
-      "checkin.errorTokenRequired": "Сначала введите и сохраните веб-токен для этого сайта",
+      "checkin.errorTokenRequired": "Введите токен входа или токен обновления",
       "checkin.errorAlreadyRunning": "Задача отметки уже выполняется"
     }
   }
@@ -3396,6 +3420,9 @@
       if (draft.clearToken === true) {
         return { site_id: site.id, token: '' };
       }
+      if (draft.clearRefreshToken === true) {
+        return { site_id: site.id, refresh_token: '' };
+      }
       const patch = { site_id: site.id };
       let changed = false;
       if (typeof draft.enabled === 'boolean' && draft.enabled !== Boolean(site.enabled)) {
@@ -3411,18 +3438,174 @@
         patch.token = trimmedToken;
         changed = true;
       }
+      const refreshToken = typeof draft.refreshTokenDraft === 'string' ? draft.refreshTokenDraft.trim() : '';
+      if (refreshToken) {
+        patch.refresh_token = refreshToken;
+        changed = true;
+      }
       return changed ? patch : null;
     }
 
-    function submitCheckinSiteDraft(card, coordinator, clearToken) {
-      const input = card.querySelector('.checkin-token');
-      const draft = clearToken ? {clearToken:true} : {
-        enabled: card.querySelector('.checkin-enabled').checked,
-        protocolMode: card.querySelector('.checkin-protocol').value,
-        tokenDraft: input.value
-      };
-      input.value = '';
-      return coordinator.saveSite(card.dataset.siteId, draft);
+    function createCheckinAutosaveController(deps) {
+      let generation = 0;
+      const pointerActions = new Set();
+      let deferredRender = null;
+      const interactionRoot = deps.getInteractionRoot?.();
+      const revisions = new Map();
+      const enabledDrafts = new Map();
+      const pending = new Set();
+      const bound = new WeakSet();
+      const fields = [['.checkin-token', 'tokenDraft'], ['.checkin-refresh-token', 'refreshTokenDraft']];
+      const cards = () => Array.from(deps.getCards() || []);
+      const findCard = id => cards().find(card => card.dataset.siteId === id);
+      const keyFor = (id, selector) => id + ':' + selector;
+      function bump(id, selector) {
+        const key = keyFor(id, selector);
+        const revision = (revisions.get(key) || 0) + 1;
+        revisions.set(key, revision);
+        return revision;
+      }
+      function renderOrDefer(render) {
+        if (pointerActions.size > 0) deferredRender = render;
+        else render();
+      }
+      function endPointerAction(event) {
+        const pointerId = event?.pointerId ?? 0;
+        if (!pointerActions.delete(pointerId) || pointerActions.size || !deferredRender) return;
+        const render = deferredRender;
+        deferredRender = null;
+        setTimeout(() => { if (!pointerActions.size) render(); else deferredRender = render; }, 0);
+      }
+      interactionRoot?.addEventListener('pointerup', endPointerAction, true);
+      interactionRoot?.addEventListener('pointercancel', endPointerAction, true);
+      function safeError(error) {
+        const safe = new Error('check-in configuration could not be saved');
+        safe.i18nKey = 'checkin.saveFailed';
+        safe.status = error?.status;
+        return safe;
+      }
+      function submit(siteID, action = 'save') {
+        const card = findCard(siteID);
+        if (!card) return Promise.resolve();
+        const gen = generation;
+        const draft = {};
+        const captured = [];
+        if (action === 'save') {
+          for (const [selector, field] of fields) {
+            const input = card.querySelector(selector);
+            if (!input?.value.trim()) continue;
+            captured.push({ selector, value: input.value, revision: bump(siteID, selector) });
+            draft[field] = input.value;
+            input.value = '';
+          }
+          const enabled = enabledDrafts.get(siteID);
+          if (enabled && !enabled.submitted) {
+            draft.enabled = enabled.value;
+            enabled.submitted = true;
+          }
+          if (!captured.length && !Object.hasOwn(draft, 'enabled')) return Promise.resolve();
+        } else {
+          const refresh = action === 'clear-refresh-token';
+          const selector = refresh ? '.checkin-refresh-token' : '.checkin-token';
+          const input = card.querySelector(selector);
+          captured.push({ selector, value: input?.value || '', revision: bump(siteID, selector) });
+          if (input) input.value = '';
+          draft[refresh ? 'clearRefreshToken' : 'clearToken'] = true;
+        }
+        const enabledRevision = enabledDrafts.get(siteID)?.revision;
+        const record = { siteID, promise: null, captured };
+        const promise = deps.coordinator.saveSite(siteID, draft).then(site => {
+          if (gen !== generation) return;
+          if (enabledDrafts.get(siteID)?.revision === enabledRevision) enabledDrafts.delete(siteID);
+          deps.onSaved?.(siteID, action, site);
+        }, error => {
+          if (gen !== generation) throw error;
+          const expired = error?.status === 401 || error?.status === 403;
+          if (!expired) {
+            const current = findCard(siteID);
+            for (const item of captured) {
+              const input = current?.querySelector(item.selector);
+              if (input && !input.value && revisions.get(keyFor(siteID, item.selector)) === item.revision) input.value = item.value;
+            }
+          }
+          if (enabledDrafts.get(siteID)?.revision === enabledRevision) enabledDrafts.delete(siteID);
+          const safe = safeError(error);
+          deps.onError?.(safe);
+          throw safe;
+        }).finally(() => {
+          pending.delete(record);
+          captured.length = 0;
+          if (gen === generation) deps.onDraftChanged?.();
+        });
+        record.promise = promise;
+        pending.add(record);
+        // 事件处理器不等待返回值；保留原 promise 的失败供 flush/调用方读取。
+        void promise.catch(() => {});
+        deps.onDraftChanged?.();
+        return promise;
+      }
+      async function flush(siteIDs = []) {
+        const selected = id => !siteIDs.length || siteIDs.includes(id);
+        const waiting = [...pending].filter(item => selected(item.siteID)).map(item => item.promise);
+        for (const card of cards()) if (selected(card.dataset.siteId)) waiting.push(submit(card.dataset.siteId));
+        await Promise.all(waiting);
+        await deps.coordinator.flushSiteSaves(siteIDs);
+      }
+      function bindCard(card) {
+        if (bound.has(card)) return;
+        bound.add(card);
+        const id = card.dataset.siteId;
+        const enabled = card.querySelector('.checkin-enabled');
+        if (enabledDrafts.has(id) && enabled) enabled.checked = enabledDrafts.get(id).value;
+        enabled?.addEventListener('change', () => {
+          enabledDrafts.set(id, { value: enabled.checked, revision: bump(id, 'enabled') });
+          void submit(id);
+        });
+        for (const [selector] of fields) {
+          const input = card.querySelector(selector);
+          input?.addEventListener('input', () => { bump(id, selector); deps.onDraftChanged?.(); });
+          input?.addEventListener('paste', event => {
+            if (!event.clipboardData) return;
+            event.preventDefault();
+            const start = input.selectionStart ?? input.value.length;
+            const end = input.selectionEnd ?? start;
+            input.value = input.value.slice(0, start) + event.clipboardData.getData('text') + input.value.slice(end);
+            bump(id, selector);
+            void submit(id);
+          });
+          input?.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || event.isComposing) return;
+            event.preventDefault();
+            void submit(id);
+          });
+          input?.addEventListener('blur', () => { if (input.value.trim()) void submit(id); });
+        }
+        for (const [selector, action] of [['.checkin-clear-token', 'clear-token'], ['.checkin-clear-refresh-token', 'clear-refresh-token'], ['.checkin-run-site', 'run']]) {
+          const button = card.querySelector(selector);
+          button?.addEventListener('pointerdown', event => {
+            event.preventDefault();
+            pointerActions.add(event.pointerId ?? 0);
+          });
+          button?.addEventListener('click', () => {
+            if (action !== 'run') { void submit(id, action); return; }
+            const gen = generation;
+            void Promise.resolve().then(() => deps.onRun?.([id])).catch(error => {
+              if (gen === generation) deps.onError?.(error);
+            });
+          });
+        }
+      }
+      function resetSession() {
+        generation++;
+        for (const card of cards()) for (const [selector] of fields) {
+          const input = card.querySelector(selector);
+          if (input) input.value = '';
+        }
+        for (const record of pending) record.captured.length = 0;
+        pointerActions.clear(); deferredRender = null;
+        revisions.clear(); enabledDrafts.clear(); pending.clear();
+      }
+      return { bindCard, submit, flush, resetSession, renderOrDefer };
     }
 
     function checkinStatusPresentation(status) {
@@ -3469,9 +3652,30 @@
 
     function createCheckinCoordinator(deps) {
       let logsRequestSeq = 0;
-
+      let generation = 0;
+      let abort = new AbortController();
+      let tail = Promise.resolve();
+      let mutations = 0;
+      let running = false;
+      const pending = new Set();
+      const failures = new Map();
+      function ensureCurrent(gen) {
+        if (gen !== generation) throw new DOMException('session changed', 'AbortError');
+      }
+      function changedMutation(delta, gen) {
+        if (gen !== generation) return;
+        mutations += delta;
+        deps.onMutation?.();
+      }
       function resetSession() {
+        generation++;
+        abort.abort();
+        abort = new AbortController();
         logsRequestSeq++;
+        tail = Promise.resolve(); mutations = 0; running = false;
+        for (const record of pending) for (const key of Object.keys(record.snapshot)) delete record.snapshot[key];
+        pending.clear(); failures.clear();
+        deps.onMutation?.();
         deps.setLogs?.([]);
       }
 
@@ -3494,49 +3698,95 @@
         return updated;
       }
 
-      async function saveSite(siteID, draft = {}) {
-        const curState = deps.getState();
-        const sites = Array.isArray(curState?.checkin_sites) ? curState.checkin_sites : [];
-        const target = sites.find(s => s.id === siteID);
-        if (!target) {
-          throw new Error('check-in site not found');
-        }
-        const patch = buildCheckinSitePatch(target, draft);
-        if (!patch) {
-          return target;
-        }
-        const resp = await deps.authFetch(deps.apiPrefix + '/checkin/site', {
-          method: 'PUT',
-          body: JSON.stringify(patch)
+      function saveSite(siteID, draft = {}) {
+        const gen = generation;
+        const signal = abort.signal;
+        const snapshot = { ...draft };
+        const record = { siteID, promise: null, snapshot };
+        changedMutation(1, gen);
+        const operation = tail.then(async () => {
+          ensureCurrent(gen);
+          const target = deps.getState()?.checkin_sites?.find(site => site.id === siteID);
+          if (!target) throw new Error('check-in site not found');
+          // 排队期间前一条写入可能已经改变开关；在发送时决定差异。
+          const patch = buildCheckinSitePatch(target, snapshot);
+          if (!patch) return target;
+          const resp = await deps.authFetch(deps.apiPrefix + '/checkin/site', {
+            method: 'PUT', body: JSON.stringify(patch), signal
+          });
+          ensureCurrent(gen);
+          const current = deps.getState();
+          if (resp?.site && current?.checkin_sites) {
+            current.checkin_sites = current.checkin_sites.map(site => site.id === siteID ? resp.site : site);
+          }
+          deps.onChanged?.();
+          return resp?.site || target;
         });
-        if (resp?.site && curState && Array.isArray(curState.checkin_sites)) {
-          curState.checkin_sites = curState.checkin_sites.map(s => (s.id === siteID ? resp.site : s));
-        }
-        deps.onChanged?.();
-        return resp?.site || target;
+        const promise = operation.then(site => {
+          ensureCurrent(gen);
+          failures.delete(siteID);
+          return site;
+        }, error => {
+          if (gen === generation) failures.set(siteID, error);
+          throw error;
+        }).finally(() => {
+          pending.delete(record);
+          for (const key of Object.keys(snapshot)) delete snapshot[key];
+          changedMutation(-1, gen);
+        });
+        record.promise = promise;
+        pending.add(record);
+        tail = promise.catch(() => {});
+        return promise;
       }
+
+      async function flushSiteSaves(siteIDs = []) {
+        const selected = id => !siteIDs.length || siteIDs.includes(id);
+        await Promise.all([...pending].filter(item => selected(item.siteID)).map(item => item.promise));
+        for (const [id, error] of failures) if (selected(id)) throw error;
+      }
+
+      function isMutating() { return mutations > 0 || running; }
 
       async function clearSiteToken(siteID) {
         return saveSite(siteID, { clearToken: true });
       }
 
-      async function runCheckin(siteIDs = []) {
-        const curState = deps.getState();
-        if (curState?.active_checkin) {
+      async function clearSiteRefreshToken(siteID) {
+        return saveSite(siteID, { clearRefreshToken: true });
+      }
+
+      async function runCheckin(siteIDs = [], flush) {
+        if (running || deps.getState()?.active_checkin) {
           const err = new Error('a check-in task is already running');
           err.status = 409;
           err.i18nKey = 'checkin.errorAlreadyRunning';
           throw err;
         }
-        const batch = await deps.authFetch(deps.apiPrefix + '/checkin/run', {
-          method: 'POST',
-          body: JSON.stringify({ site_ids: Array.isArray(siteIDs) ? siteIDs : [] })
-        });
-        if (curState) {
-          curState.active_checkin = batch;
+        const gen = generation;
+        const signal = abort.signal;
+        running = true;
+        deps.onMutation?.();
+        try {
+          await flush?.();
+          await flushSiteSaves(siteIDs);
+          ensureCurrent(gen);
+          if (deps.getState()?.active_checkin) {
+            const err = new Error('a check-in task is already running');
+            err.i18nKey = 'checkin.errorAlreadyRunning';
+            throw err;
+          }
+          const batch = await deps.authFetch(deps.apiPrefix + '/checkin/run', {
+            method: 'POST', body: JSON.stringify({ site_ids: Array.isArray(siteIDs) ? siteIDs : [] }), signal
+          });
+          ensureCurrent(gen);
+          const current = deps.getState();
+          if (current) current.active_checkin = batch;
+          deps.onChanged?.();
+          return batch;
+        } finally {
+          if (gen === generation) { running = false; deps.onMutation?.(); }
         }
-        deps.onChanged?.();
-        return batch;
       }
 
       async function loadLogs(siteID = '') {
@@ -3560,6 +3810,9 @@
         saveSettings,
         saveSite,
         clearSiteToken,
+        clearSiteRefreshToken,
+        flushSiteSaves,
+        isMutating,
         runCheckin,
         loadLogs
       };
@@ -3571,16 +3824,52 @@
       getState: () => state,
       setLogs: next => { checkinLogs = next; },
       authFetch,
+      onMutation: () => nameCoordinator.bumpStateVersion(),
       onChanged: () => {
         if (!state) return;
-        renderCheckinPage();
+        checkinAutosave.renderOrDefer(renderCheckinPage);
       }
     });
+
+    const checkinAutosave = createCheckinAutosaveController({
+      coordinator: checkinCoordinator,
+      getCards: () => el('checkinSiteList').querySelectorAll('.checkin-site-card'),
+      getInteractionRoot: () => document,
+      onDraftChanged: () => updateCheckinRunButtons(),
+      onError: error => {
+        if (error.status === 401 || error.status === 403) handleActionError(error);
+        else toast(t(error.i18nKey || 'checkin.saveFailed'), true);
+        if (state) checkinAutosave.renderOrDefer(renderCheckinPage);
+      },
+      onSaved: (id, action) => {
+        if (!state) return;
+        checkinAutosave.renderOrDefer(renderCheckinPage);
+        if (action === 'save') return;
+        const site = state.checkin_sites?.find(item => item.id === id);
+        toast(t(action === 'clear-refresh-token' ? 'checkin.refreshTokenCleared' : 'checkin.tokenCleared', { name: site?.name || site?.origin || id }));
+      },
+      onRun: ids => runCheckinWithDrafts(ids)
+    });
+
+    async function runCheckinWithDrafts(ids = []) {
+      await checkinCoordinator.runCheckin(ids, async () => {
+        await checkinAutosave.flush(ids);
+        const selected = (state?.checkin_sites || []).filter(site => ids.length ? ids.includes(site.id) : site.enabled);
+        if (!selected.some(site => site.token_configured || site.refresh_token_configured)) {
+          const error = new Error('check-in token is required');
+          error.i18nKey = 'checkin.errorTokenRequired';
+          throw error;
+        }
+      });
+      toast(t('checkin.runStarted'));
+      schedulePoll();
+    }
 
     const sessionLoginRunner = createSessionLoginRunner({
       emptyKeyError: () => new Error(t('error.enterManagementKey')),
       resetCoordinators: () => {
         nameCoordinator.resetSession();
+        checkinAutosave.resetSession();
         checkinCoordinator.resetSession();
         candidateOriginsLoading = false;
         candidateOriginsFailed = false;
@@ -3615,6 +3904,7 @@
     function showLogin(message = '') {
       sessionLoginRunner.invalidateSession();
       nameCoordinator.resetSession();
+      checkinAutosave.resetSession();
       checkinCoordinator.resetSession();
       siteConfigController.resetSession();
       siteMonitorController.resetSession();
@@ -4487,11 +4777,12 @@
     }
 
     async function reloadState(renderConfig = false) {
+      if (checkinCoordinator.isMutating()) return;
       const batchWasActive = Boolean(state.active_batch);
       const checkinWasActive = Boolean(state.active_checkin);
       const reqVersion = nameCoordinator.captureStateVersion();
       const nextState = await authFetch(API + '/state');
-      if (!nameCoordinator.applyPolledState(nextState, reqVersion)) return;
+      if (checkinCoordinator.isMutating() || !nameCoordinator.applyPolledState(nextState, reqVersion)) return;
       if (!checkinLogSiteFilter && Array.isArray(state.latest_checkin_logs)) {
         checkinLogs = state.latest_checkin_logs;
       }
@@ -4509,9 +4800,10 @@
     }
 
     async function reloadEverything() {
+      if (checkinCoordinator.isMutating()) return;
       const reqVersion = nameCoordinator.bumpStateVersion();
       const nextState = await authFetch(API + '/state');
-      if (!nameCoordinator.applyStateSnapshot(nextState, reqVersion)) return;
+      if (checkinCoordinator.isMutating() || !nameCoordinator.applyStateSnapshot(nextState, reqVersion)) return;
       if (!checkinLogSiteFilter && Array.isArray(state.latest_checkin_logs)) {
         checkinLogs = state.latest_checkin_logs;
       }
@@ -4560,6 +4852,22 @@
       text.textContent = t('checkin.batchIdle');
     }
 
+    function updateCheckinRunButtons() {
+      if (!state) return;
+      const sites = state.checkin_sites || [];
+      const busy = Boolean(state.active_checkin);
+      let canRunAll = false;
+      el('checkinSiteList').querySelectorAll('.checkin-site-card').forEach(card => {
+        const site = sites.find(item => item.id === card.dataset.siteId);
+        const draft = ['.checkin-token', '.checkin-refresh-token'].some(selector => card.querySelector(selector)?.value.trim());
+        const ready = site?.token_configured || site?.refresh_token_configured || draft || checkinCoordinator.isMutating();
+        const button = card.querySelector('.checkin-run-site');
+        if (button) button.disabled = busy || !ready;
+        if (card.querySelector('.checkin-enabled')?.checked && ready) canRunAll = true;
+      });
+      el('checkinRunAll').disabled = busy || !canRunAll;
+    }
+
     function renderCheckinPage() {
       if (!state) return;
       const effectiveTZ = resolveEffectiveCheckinTimezone(state.settings) || t('checkin.serverDefault');
@@ -4568,38 +4876,32 @@
 
       const sites = Array.isArray(state.checkin_sites) ? state.checkin_sites : [];
       const busy = Boolean(state.active_checkin);
-      el('checkinRunAll').disabled = busy || !sites.some(s => s.enabled && s.token_configured);
-
       const listEl = el('checkinSiteList');
       const tokenDrafts = new Map();
-      const protocolDrafts = new Map();
-      const enabledDrafts = new Map();
+      const refreshDrafts = new Map();
+      let focusedSelector = '';
       let focusedSiteID = '';
       let selStart = null;
       let selEnd = null;
       listEl.querySelectorAll('.checkin-site-card').forEach(card => {
         const sid = card.dataset.siteId || '';
         if (!sid) return;
-        const tokInput = card.querySelector('.checkin-token');
-        if (tokInput) {
-          if (tokInput.value) tokenDrafts.set(sid, tokInput.value);
-          if (document.activeElement === tokInput) {
+        for (const [selector, drafts] of [['.checkin-token', tokenDrafts], ['.checkin-refresh-token', refreshDrafts]]) {
+          const input = card.querySelector(selector);
+          if (input?.value) drafts.set(sid, input.value);
+          if (document.activeElement === input) {
             focusedSiteID = sid;
-            selStart = tokInput.selectionStart;
-            selEnd = tokInput.selectionEnd;
+            focusedSelector = selector;
+            selStart = input.selectionStart;
+            selEnd = input.selectionEnd;
           }
         }
-        const protoSelect = card.querySelector('.checkin-protocol');
-        if (protoSelect) protocolDrafts.set(sid, protoSelect.value);
-        const enabledInput = card.querySelector('.checkin-enabled');
-        if (enabledInput) enabledDrafts.set(sid, enabledInput.checked);
       });
 
       el('checkinSitesEmpty').classList.toggle('hidden', sites.length > 0);
       listEl.innerHTML = sites.map(site => {
         const pres = checkinStatusPresentation(site.last_status);
-        const protoVal = protocolDrafts.has(site.id) ? protocolDrafts.get(site.id) : (site.protocol_mode || 'auto');
-        const enabledVal = enabledDrafts.has(site.id) ? enabledDrafts.get(site.id) : Boolean(site.enabled);
+        const enabledVal = Boolean(site.enabled);
         const detectedText = site.detected_protocol
           ? t('checkin.detectedLabel', { protocol: checkinProtocolLabel(site.detected_protocol) })
           : t('checkin.detectedUnknown');
@@ -4607,6 +4909,9 @@
         const tokenPlaceholder = site.token_configured
           ? t('checkin.tokenConfigured', { hint: site.token_hint || '****' })
           : t('checkin.tokenPlaceholder');
+        const refreshPlaceholder = site.refresh_token_configured
+          ? t('checkin.refreshTokenConfigured', { hint: site.refresh_token_hint || '****' })
+          : t('checkin.refreshTokenPlaceholder');
         const rewardText = isPresent(site.last_reward)
           ? t('checkin.reward', { amount: formatAmount(site.last_reward, site.last_unit || 'USD') })
           : '';
@@ -4628,22 +4933,18 @@
           </div>
           <div class="checkin-site-controls">
             <div class="toggle-row"><input id="checkin-en-${escapeHTML(site.id)}" class="checkin-enabled" data-site-id="${escapeHTML(site.id)}" type="checkbox" ${enabledVal ? 'checked' : ''} ${busy ? 'disabled' : ''}><label for="checkin-en-${escapeHTML(site.id)}">${escapeHTML(t('checkin.enabledLabel'))}</label></div>
-            <div>
-              <label for="checkin-proto-${escapeHTML(site.id)}">${escapeHTML(t('checkin.protocolMode'))}</label>
-              <select id="checkin-proto-${escapeHTML(site.id)}" class="checkin-protocol" data-site-id="${escapeHTML(site.id)}" ${busy ? 'disabled' : ''}>
-                <option value="auto" ${protoVal === 'auto' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolAuto'))}</option>
-                <option value="xingchi" ${protoVal === 'xingchi' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolXingchi'))}</option>
-                <option value="qingxiang" ${protoVal === 'qingxiang' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolQingxiang'))}</option>
-                <option value="chat" ${protoVal === 'chat' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolChat'))}</option>
-                <option value="zz" ${protoVal === 'zz' ? 'selected' : ''}>${escapeHTML(t('checkin.protocolZZ'))}</option>
-              </select>
-            </div>
             <div class="checkin-site-token-field">
               <label for="checkin-tok-${escapeHTML(site.id)}">${escapeHTML(t('checkin.tokenLabel'))}</label>
               <div class="checkin-token-row">
                 <input id="checkin-tok-${escapeHTML(site.id)}" class="checkin-token" data-site-id="${escapeHTML(site.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHTML(tokenPlaceholder)}" ${busy ? 'disabled' : ''}>
-                <button class="btn btn-small checkin-save-site" data-site-id="${escapeHTML(site.id)}" type="button" ${busy ? 'disabled' : ''}>${escapeHTML(t('checkin.saveSite'))}</button>
                 <button class="btn btn-small btn-danger checkin-clear-token" data-site-id="${escapeHTML(site.id)}" type="button" ${!site.token_configured || busy ? 'disabled' : ''}>${escapeHTML(t('checkin.clearToken'))}</button>
+              </div>
+            </div>
+            <div class="checkin-site-token-field">
+              <label for="checkin-refresh-${escapeHTML(site.id)}">${escapeHTML(t('checkin.refreshTokenLabel'))}</label>
+              <div class="checkin-token-row">
+                <input id="checkin-refresh-${escapeHTML(site.id)}" class="checkin-refresh-token" data-site-id="${escapeHTML(site.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHTML(refreshPlaceholder)}" ${busy ? 'disabled' : ''}>
+                <button class="btn btn-small btn-danger checkin-clear-refresh-token" data-site-id="${escapeHTML(site.id)}" type="button" ${!site.refresh_token_configured || busy ? 'disabled' : ''}>${escapeHTML(t('checkin.clearRefreshToken'))}</button>
               </div>
             </div>
             <div class="checkin-site-actions">
@@ -4659,42 +4960,19 @@
 
       listEl.querySelectorAll('.checkin-site-card').forEach(card => {
         const sid = card.dataset.siteId || '';
-        const tokInput = card.querySelector('.checkin-token');
-        if (tokInput && tokenDrafts.has(sid)) {
-          tokInput.value = tokenDrafts.get(sid);
-        }
-        if (tokInput && focusedSiteID && focusedSiteID === sid && !tokInput.disabled) {
-          tokInput.focus();
-          if (selStart !== null && selEnd !== null) {
-            try { tokInput.setSelectionRange(selStart, selEnd); } catch {}
+        for (const [selector, drafts] of [['.checkin-token', tokenDrafts], ['.checkin-refresh-token', refreshDrafts]]) {
+          const input = card.querySelector(selector);
+          if (input && drafts.has(sid)) input.value = drafts.get(sid);
+          if (input && focusedSiteID === sid && focusedSelector === selector && !input.disabled) {
+            input.focus();
+            if (selStart !== null && selEnd !== null) {
+              try { input.setSelectionRange(selStart, selEnd); } catch {}
+            }
           }
         }
+        checkinAutosave.bindCard(card);
       });
-
-      listEl.querySelectorAll('.checkin-save-site').forEach(button => button.addEventListener('click', () => runAction(button, async () => {
-        const sid = button.dataset.siteId;
-        const card = listEl.querySelector(`.checkin-site-card[data-site-id="${sid}"]`);
-        const site = sites.find(item => item.id === sid);
-        await submitCheckinSiteDraft(card, checkinCoordinator, false);
-        toast(t('checkin.siteSaved', { name: site?.name || site?.origin || sid }));
-      })));
-
-      listEl.querySelectorAll('.checkin-clear-token').forEach(button => button.addEventListener('click', () => runAction(button, async () => {
-        const sid = button.dataset.siteId;
-        const site = sites.find(item => item.id === sid);
-        await submitCheckinSiteDraft(button.closest('.checkin-site-card'), checkinCoordinator, true);
-        toast(t('checkin.tokenCleared', { name: site?.name || site?.origin || sid }));
-      })));
-
-      listEl.querySelectorAll('.checkin-run-site').forEach(button => button.addEventListener('click', () => runAction(button, async () => {
-        const sid = button.dataset.siteId;
-        const site = sites.find(item => item.id === sid);
-        if (!site?.token_configured) throw new Error(t('checkin.errorTokenRequired'));
-        await checkinCoordinator.runCheckin([sid]);
-        toast(t('checkin.runStarted'));
-        schedulePoll();
-      })));
-
+      updateCheckinRunButtons();
       renderCheckinLogs(sites);
     }
 
@@ -4872,7 +5150,7 @@
         if (button.id === 'refreshAll') button.disabled = !state?.providers?.length || Boolean(state?.active_batch) || siteMonitorController.isRefreshing();
         if (button.id === 'providerMobileRefresh') button.disabled = !state?.providers?.length || !siteMonitorController.getSelectedSiteKey() || Boolean(state?.active_batch) || siteMonitorController.isRefreshing();
         if (button.id === 'clearGlobalProxy') button.disabled = !state?.settings?.global_proxy_configured;
-        if (button.id === 'checkinRunAll') button.disabled = Boolean(state?.active_checkin) || !(state?.checkin_sites || []).some(s => s.enabled && s.token_configured);
+        if (button.id === 'checkinRunAll') updateCheckinRunButtons();
       }
     }
 
@@ -4903,11 +5181,8 @@
     el('saveSettings').addEventListener('click',event => runAction(event.currentTarget,saveSettings));
     el('clearGlobalProxy').addEventListener('click',event => runAction(event.currentTarget,clearGlobalProxy));
     el('saveCheckinSettings').addEventListener('click',event => runAction(event.currentTarget,saveCheckinSettingsForm));
-    el('checkinRunAll').addEventListener('click',event => runAction(event.currentTarget,async () => {
-      await checkinCoordinator.runCheckin([]);
-      toast(t('checkin.runStarted'));
-      schedulePoll();
-    }));
+    el('checkinRunAll').addEventListener('pointerdown', event => event.preventDefault());
+    el('checkinRunAll').addEventListener('click',event => runAction(event.currentTarget,() => runCheckinWithDrafts([])));
     el('checkinLogSiteFilter').addEventListener('change',event => {
       checkinLogSiteFilter = event.currentTarget.value;
       void checkinCoordinator.loadLogs(checkinLogSiteFilter).catch(handleActionError);

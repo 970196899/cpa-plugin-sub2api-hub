@@ -25,7 +25,7 @@ exports.checkinStatusPresentation = checkinStatusPresentation;
 exports.checkinMessageKey = typeof checkinMessageKey === 'function' ? checkinMessageKey : undefined;
 exports.formatCheckinDetail = typeof formatCheckinDetail === 'function' ? formatCheckinDetail : undefined;
 exports.createCheckinCoordinator = createCheckinCoordinator;
-exports.submitCheckinSiteDraft = typeof submitCheckinSiteDraft === 'function' ? submitCheckinSiteDraft : undefined;
+exports.createCheckinAutosaveController = typeof createCheckinAutosaveController === 'function' ? createCheckinAutosaveController : undefined;
 `;
   const helpers = {};
   vm.compileFunction(wrapper, ['exports'], { filename: 'web/index.html#checkin-helpers' })(helpers);
@@ -185,21 +185,247 @@ test('createCheckinCoordinator orchestrates settings, site updates, runs, logs, 
   assert.ok(renderCount >= 4);
 });
 
-test('提交或清除令牌时，重绘无法再复制输入框里的明文', async () => {
-  const { submitCheckinSiteDraft } = loadCheckinHelpersFromHTML();
-  for (const clear of [false, true]) {
-    const token = { value: 'sample-browser-draft' };
-    const card = { dataset: { siteId: 'site-a' }, querySelector: key => ({
-      '.checkin-token': token, '.checkin-enabled': {checked:true}, '.checkin-protocol': {value:'auto'}
-    })[key] };
-    const coordinator = { saveSite(id, patch) {
-      assert.equal(id, 'site-a');
-      assert.equal(token.value, '');
-      if (clear) assert.deepEqual(patch, {clearToken:true});
-      else assert.deepEqual(patch, {enabled:true, protocolMode:'auto', tokenDraft:'sample-browser-draft'});
-    } };
-    await submitCheckinSiteDraft(card, coordinator, clear);
-    assert.equal(token.value, '');
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+function cardFixture(id = 'site-a') {
+  const fields = {};
+  for (const key of ['.checkin-token', '.checkin-refresh-token', '.checkin-enabled', '.checkin-clear-token', '.checkin-clear-refresh-token', '.checkin-run-site']) {
+    const listeners = new Map();
+    fields[key] = { value: '', checked: true, isConnected: true, selectionStart: 0, selectionEnd: 0,
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      dispatch(type, detail = {}) {
+        const event = { target: this, currentTarget: this, prevented: false, preventDefault() { this.prevented = true; }, ...detail };
+        listeners.get(type)?.(event);
+        return event;
+      }
+    };
+  }
+  return { dataset: { siteId: id }, fields, querySelector: key => fields[key] };
+}
+
+function autosaveFixture(fetchHook) {
+  const helpers = loadCheckinHelpersFromHTML();
+  let state = { checkin_sites: [{ id: 'site-a', enabled: true, protocol_mode: 'auto', token_configured: false, refresh_token_configured: false }], active_checkin: null };
+  let cards = [cardFixture()];
+  const requests = [], errors = [], rootListeners = new Map(), documentListeners = new Map();
+  const documentRoot = { addEventListener(type, fn) { documentListeners.set(type, fn); }, dispatch(type, pointerId = 1) { documentListeners.get(type)?.({ target: documentRoot, pointerId }); } };
+  const root = { addEventListener(type, fn) { rootListeners.set(type, fn); }, dispatch(type, pointerId = 1) { const event = { target: root, pointerId }; rootListeners.get(type)?.(event); documentListeners.get(type)?.(event); } };
+  const outside = { dispatch(type, pointerId = 1) { documentListeners.get(type)?.({ target: outside, pointerId }); } };
+  let controller;
+  const redraw = () => { for (const field of Object.values(cards[0].fields)) field.isConnected = false; const next = cardFixture(); for (const key of ['.checkin-token', '.checkin-refresh-token']) next.fields[key].value = cards[0].fields[key].value; cards = [next]; controller.bindCard(next); };
+  let version = 0, changed = 0;
+  const coordinator = helpers.createCheckinCoordinator({
+    apiPrefix: '/test', getState: () => state, onChanged: () => { changed++; if (controller?.renderOrDefer) controller.renderOrDefer(redraw); else redraw(); }, onMutation: () => { version++; },
+    authFetch: async (url, options) => {
+      const body = JSON.parse(options.body);
+      requests.push({ url, body, signal: options.signal });
+      // 排队期间允许用户输入下一条草稿；同步清空在 submit/paste 的调用处断言。
+      await fetchHook?.(requests.length, body);
+      if (url.endsWith('/run')) return { id: 'batch' };
+      const site = { ...state.checkin_sites[0] };
+      if ('enabled' in body) site.enabled = body.enabled;
+      for (const field of ['token', 'refresh_token']) if (field in body) {
+        site[field + '_configured'] = body[field] !== '';
+        site[field + '_hint'] = body[field] ? '****' + body[field].slice(-4) : '';
+      }
+      return { site };
+    }
+  });
+  controller = helpers.createCheckinAutosaveController({
+    coordinator, getCards: () => cards, getInteractionRoot: () => documentRoot, onError: error => errors.push(error),
+    onSaved: () => { if (controller.renderOrDefer) controller.renderOrDefer(redraw); else redraw(); },
+    onRun: ids => coordinator.runCheckin(ids, () => controller.flush(ids))
+  });
+  controller.bindCard(cards[0]);
+  return { coordinator, controller, requests, errors, get state() { return state; }, get card() { return cards[0]; }, get changed() { return changed; }, get version() { return version; },
+    redraw, root, outside, documentRoot,
+    replaceState() { state = { ...state, checkin_sites: state.checkin_sites.map(s => ({...s})) }; }
+  };
+}
+
+test('refresh token patches preserve blank values and clear independently', () => {
+  const { buildCheckinSitePatch } = loadCheckinHelpersFromHTML();
+  const site = { id: 's', protocol_mode: 'zz' };
+  assert.equal(buildCheckinSitePatch(site, { tokenDraft: ' ', refreshTokenDraft: ' ' }), null);
+  assert.deepEqual(buildCheckinSitePatch(site, { refreshTokenDraft: ' new-r ' }), { site_id: 's', refresh_token: 'new-r' });
+  assert.deepEqual(buildCheckinSitePatch(site, { clearRefreshToken: true }), { site_id: 's', refresh_token: '' });
+  assert.deepEqual(buildCheckinSitePatch(site, { clearToken: true }), { site_id: 's', token: '' });
+  assert.deepEqual(buildCheckinSitePatch(site, { protocolMode: 'chat' }), { site_id: 's', protocol_mode: 'chat' });
+});
+
+test('autosave serializes paste enter blur and toggle intent', { timeout: 3000 }, async () => {
+  for (const key of ['.checkin-token', '.checkin-refresh-token']) {
+    const f = autosaveFixture();
+    const input = f.card.fields[key];
+    const paste = input.dispatch('paste', { clipboardData: { getData: () => 'private-value' } });
+    assert.equal(paste.prevented, true);
+    input.dispatch('keydown', { key: 'Enter' }); input.dispatch('blur');
+    await f.controller.flush();
+    assert.equal(f.requests.length, 1);
+    assert.equal(input.value, '');
+    input.value = 'composing'; input.dispatch('keydown', { key: 'Enter', isComposing: true });
+    assert.equal(f.requests.length, 1);
+    input.value = '';
+  }
+  const gate = deferred();
+  const f = autosaveFixture(n => n === 1 ? gate.promise : undefined);
+  const toggle = f.card.fields['.checkin-enabled'];
+  toggle.checked = false; toggle.dispatch('change');
+  toggle.checked = true; toggle.dispatch('change');
+  gate.resolve(); await f.controller.flush();
+  assert.deepEqual(f.requests.map(r => r.body.enabled), [false, true]);
+  assert.equal(f.state.checkin_sites[0].enabled, true);
+});
+
+test('autosave restores only the latest failed draft and reports errors', { timeout: 3000 }, async () => {
+  const gate = deferred();
+  const f = autosaveFixture(n => n === 1 ? gate.promise : undefined);
+  f.card.fields['.checkin-token'].value = 'sample-browser-draft';
+  const saving = f.controller.submit('site-a');
+  assert.equal(f.card.fields['.checkin-token'].value, '');
+  f.redraw(); gate.reject(new Error('request contained sample-browser-draft'));
+  await assert.rejects(saving);
+  assert.equal(f.card.fields['.checkin-token'].value, 'sample-browser-draft');
+  assert.equal(f.errors.length, 1);
+  assert.ok(!JSON.stringify(f.errors).includes('sample-browser-draft'));
+  await f.controller.submit('site-a'); await f.controller.flush();
+  f.redraw(); assert.equal(f.card.fields['.checkin-token'].value, '');
+
+  const late = deferred(), newer = autosaveFixture(n => n === 1 ? late.promise : undefined);
+  newer.card.fields['.checkin-token'].value = 'old-draft';
+  const old = newer.controller.submit('site-a');
+  newer.card.fields['.checkin-token'].value = 'new-draft'; newer.card.fields['.checkin-token'].dispatch('input');
+  late.reject(new Error('failed')); await assert.rejects(old);
+  assert.equal(newer.card.fields['.checkin-token'].value, 'new-draft');
+  await newer.controller.submit('site-a');
+
+  const clear = autosaveFixture(() => { throw new Error('failed'); });
+  clear.card.fields['.checkin-token'].value = 'keep-draft';
+  await assert.rejects(clear.controller.submit('site-a', 'clear-refresh-token'));
+  assert.equal(clear.card.fields['.checkin-token'].value, 'keep-draft');
+});
+
+test('checkin flush waits for all saves and blocks on failure', { timeout: 3000 }, async () => {
+  for (const ids of [[], ['site-a']]) {
+    const gate = deferred(), f = autosaveFixture(n => n === 1 ? gate.promise : undefined);
+    f.card.fields['.checkin-refresh-token'].value = 'pending-refresh';
+    const pending = f.controller.submit('site-a');
+    const run = f.coordinator.runCheckin(ids, () => f.controller.flush(ids));
+    await assert.rejects(f.coordinator.runCheckin(ids), /running/i);
+    assert.equal(f.requests.filter(r => r.url.endsWith('/run')).length, 0);
+    gate.resolve(); await pending; await run;
+    assert.deepEqual(f.requests.map(r => r.url), ['/test/checkin/site', '/test/checkin/run']);
+    assert.equal(f.state.checkin_sites[0].refresh_token_configured, true);
+  }
+  const gate = deferred(), f = autosaveFixture(() => gate.promise);
+  f.card.fields['.checkin-token'].value = 'do-not-run';
+  const pending = f.controller.submit('site-a');
+  const run = f.coordinator.runCheckin([], () => f.controller.flush());
+  gate.reject(new Error('write failed'));
+  await assert.rejects(pending); await assert.rejects(run);
+  assert.equal(f.requests.filter(r => r.url.endsWith('/run')).length, 0);
+});
+
+test('clear refresh token wins over pending save', { timeout: 3000 }, async () => {
+  const gate = deferred(), f = autosaveFixture(n => n === 1 ? gate.promise : undefined);
+  f.state.checkin_sites[0].token_configured = true;
+  f.card.fields['.checkin-refresh-token'].value = 'save-then-clear';
+  const first = f.controller.submit('site-a');
+  const clear = f.controller.submit('site-a', 'clear-refresh-token');
+  gate.resolve(); await first; await clear;
+  assert.equal(f.state.checkin_sites[0].refresh_token_configured, false);
+  assert.equal(f.state.checkin_sites[0].token_configured, true);
+  assert.equal(f.requests[1].body.refresh_token, '');
+});
+
+test('autosave ignores stale state and logged out callbacks', { timeout: 3000 }, async () => {
+  const gate = deferred(), f = autosaveFixture(() => gate.promise);
+  f.card.fields['.checkin-token'].value = 'never-restore';
+  const pending = f.controller.submit('site-a');
+  // 先让请求真正进入传输层，再模拟退出。
+  for (let step = 0; step < 8 && !f.requests.length; step++) await Promise.resolve();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.coordinator.isMutating(), true);
+  const before = f.changed;
+  f.controller.resetSession(); f.coordinator.resetSession();
+  gate.resolve(); await assert.rejects(pending);
+  assert.equal(f.changed, before);
+  assert.equal(f.card.fields['.checkin-token'].value, '');
+  assert.equal(f.errors.length, 0);
+  assert.equal(f.coordinator.isMutating(), false);
+
+  const delayed = deferred(), current = autosaveFixture(() => delayed.promise);
+  current.card.fields['.checkin-token'].value = 'new-state-token';
+  const saving = current.controller.submit('site-a');
+  current.replaceState(); delayed.resolve(); await saving;
+  assert.equal(current.state.checkin_sites[0].token_hint, '****oken');
+  assert.ok(current.version >= 2);
+});
+
+test('pointerdown retains the original action through autosave redraw', { timeout: 3000 }, async () => {
+  for (const action of ['.checkin-run-site', '.checkin-clear-token', '.checkin-clear-refresh-token']) {
+    const gate = deferred();
+    const f = autosaveFixture(n => n === 1 ? gate.promise : undefined);
+    f.state.checkin_sites[0].token_configured = true;
+    f.state.checkin_sites[0].refresh_token_configured = true;
+    f.card.fields['.checkin-refresh-token'].value = 'pending-refresh';
+    const saving = f.controller.submit('site-a');
+    const original = f.card.fields[action];
+    original.dispatch('pointerdown', { pointerId: 1 });
+    gate.resolve(); await saving;
+    assert.equal(original.isConnected, true, 'redraw removed pointer target before click');
+    f.root.dispatch('pointerup');
+    original.dispatch('click');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (action === '.checkin-run-site') {
+      assert.equal(f.requests.filter(r => r.url.endsWith('/run')).length, 1);
+    } else {
+      const clears = f.requests.filter(r => r.url.endsWith('/checkin/site') && (r.body.token === '' || r.body.refresh_token === ''));
+      assert.equal(clears.length, 1);
+      assert.equal(clears[0].body[action === '.checkin-clear-token' ? 'token' : 'refresh_token'], '');
+    }
+  }
+});
+
+test('pointer release outside the list clears interaction and resumes rendering', { timeout: 3000 }, async () => {
+  const gate = deferred();
+  const f = autosaveFixture(n => n === 1 ? gate.promise : undefined);
+  f.state.checkin_sites[0].refresh_token_configured = true;
+  f.card.fields['.checkin-refresh-token'].value = 'pending-refresh';
+  const saving = f.controller.submit('site-a');
+  const button = f.card.fields['.checkin-clear-refresh-token'];
+  button.dispatch('pointerdown', { pointerId: 7 });
+  gate.resolve(); await saving;
+  assert.equal(button.isConnected, true);
+  f.outside.dispatch('pointerup', 7);
+  button.dispatch('click');
+  await f.controller.flush();
+  assert.equal(f.requests.some(request => request.body.refresh_token === ''), true);
+  assert.equal(button.isConnected, false, 'outside pointerup left rendering deferred');
+});
+
+test('checkin card events survive redraw and support four locales', { timeout: 3000 }, async () => {
+  const f = autosaveFixture();
+  f.card.fields['.checkin-refresh-token'].dispatch('paste', { clipboardData: { getData: () => 'pasted-refresh' } });
+  const button = f.card.fields['.checkin-run-site'];
+  assert.equal(button.dispatch('pointerdown').prevented, true);
+  button.dispatch('click');
+  await f.controller.flush();
+  for (let step = 0; step < 8 && !f.state.active_checkin; step++) await Promise.resolve();
+  assert.equal(f.requests.filter(r => r.url.endsWith('/run')).length, 1);
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  assert.doesNotMatch(html, /<(select|button)[^>]*class="[^"]*checkin-(protocol|save-site)/);
+  assert.match(html, /<input[^>]*class="checkin-refresh-token"[^>]*type="password"/);
+  const translations = JSON.parse(html.match(/<script id="translations" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+  for (const locale of ['zh-CN','zh-TW','en','ru']) for (const key of ['refreshTokenLabel','refreshTokenPlaceholder','refreshTokenConfigured','clearRefreshToken','refreshTokenCleared','saveFailed']) {
+    const text = translations[locale]['checkin.'+key];
+    assert.equal(typeof text, 'string'); assert.ok(text.trim());
+    if (key === 'refreshTokenConfigured') assert.match(text, /\{hint\}/);
+    if (key === 'refreshTokenCleared') assert.match(text, /\{name\}/);
   }
 });
 
@@ -244,7 +470,7 @@ test('ZZ protocol UI option, labels, four-language translations, and message-cod
   }
 
   const zzOptions = html.match(/<option value="zz"(?:\s|>)/g) || [];
-  assert.equal(zzOptions.length, 1, 'expected exactly one ZZ protocol option in select');
+  assert.equal(zzOptions.length, 0, '协议选择已由自动探测替代');
   assert.match(html, /case 'zz':\s*return t\('checkin\.protocolZZ'\);/, 'checkinProtocolLabel must map zz to checkin.protocolZZ');
 
   const helpers = loadCheckinHelpersFromHTML();
