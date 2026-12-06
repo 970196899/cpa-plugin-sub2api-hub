@@ -21,7 +21,9 @@ type balanceProber interface {
 	Probe(context.Context, ProviderSecret, Settings) BalanceSnapshot
 }
 
-type sub2APIProber struct{}
+type sub2APIProber struct{ credentials *webCredentialCoordinator }
+
+const balanceModeWeb = "web_balance"
 
 type progressBalanceProber interface {
 	ProbeWithProgress(context.Context, ProviderSecret, Settings, func(RetryProgress)) BalanceSnapshot
@@ -51,7 +53,7 @@ func (p sub2APIProber) Probe(ctx context.Context, provider ProviderSecret, setti
 	return p.ProbeWithProgress(ctx, provider, settings, nil)
 }
 
-func (sub2APIProber) ProbeWithProgress(ctx context.Context, provider ProviderSecret, settings Settings, report func(RetryProgress)) BalanceSnapshot {
+func (p sub2APIProber) ProbeWithProgress(ctx context.Context, provider ProviderSecret, settings Settings, report func(RetryProgress)) BalanceSnapshot {
 	usageQuery := usageQueryFromSettings(settings)
 	result := BalanceSnapshot{
 		ProviderID: provider.ID,
@@ -75,10 +77,23 @@ func (sub2APIProber) ProbeWithProgress(ctx context.Context, provider ProviderSec
 	}
 	defer client.CloseIdleConnections()
 
-	status, body, errRequest := requestWithRetries(ctx, client, usageURL, provider, "usage", settings.RetryCount, report)
+	status, body, finalOrigin, errRequest := requestWithRetries(ctx, client, usageURL, provider, "usage", settings.RetryCount, report)
 	if errRequest != nil {
 		result.Error = usageRequestError(ctx, errRequest)
 		return result
+	}
+	if status == http.StatusNotFound && p.credentials != nil {
+		origin, err := normalizeSiteOrigin(provider.BaseURL)
+		if err == nil && origin == finalOrigin {
+			credentials, found, err := p.credentials.storage.webCredentialsByOrigin(ctx, origin)
+			if err != nil {
+				result.Error = "web credentials are unavailable"
+				return result
+			}
+			if found && (credentials.token != "" || credentials.refreshToken != "") {
+				return p.probeWebBalance(ctx, originOnlyWebClient(client, origin), credentials, result)
+			}
+		}
 	}
 	if status < 200 || status >= 300 {
 		result.Error = fmt.Sprintf("upstream returned HTTP %d", status)
@@ -95,6 +110,86 @@ func (sub2APIProber) ProbeWithProgress(ctx context.Context, provider ProviderSec
 	parsed.UsageQuery = &usageQuery
 	parsed.Billing, parsed.BillingError = probeBillingWithRetry(ctx, client, provider, settings.RetryCount, report)
 	return parsed
+}
+
+func (p sub2APIProber) probeWebBalance(ctx context.Context, client *http.Client, credentials webCredentials, result BalanceSnapshot) BalanceSnapshot {
+	// 网页返回的是账户金额，不沿用 API Key 的用量、计费或不限额含义。
+	result.UsageQuery = nil
+	usedRefresh := false
+	refresh := func() error {
+		usedRefresh = true
+		next, err := p.credentials.refresh(ctx, client, credentials, webRefreshBalance)
+		if err != nil {
+			return err
+		}
+		credentials = next
+		return nil
+	}
+	failRefresh := func(err error) BalanceSnapshot {
+		result.Error = "web login token refresh failed"
+		var failure *checkinRefreshFailure
+		if errors.As(err, &failure) {
+			result.Error = failure.message
+		} else if ctx.Err() != nil {
+			result.Error = safeRequestError(ctx, err)
+		}
+		return result
+	}
+	if credentials.token == "" {
+		if err := refresh(); err != nil {
+			return failRefresh(err)
+		}
+	}
+	code, body, err := doCheckinRequest(ctx, client, http.MethodGet, credentials.origin+"/api/v1/auth/me", credentials.token)
+	if code == http.StatusUnauthorized && !usedRefresh && credentials.refreshToken != "" {
+		if err := refresh(); err != nil {
+			return failRefresh(err)
+		}
+		code, body, err = doCheckinRequest(ctx, client, http.MethodGet, credentials.origin+"/api/v1/auth/me", credentials.token)
+	}
+	if code == http.StatusUnauthorized {
+		result.Error = "web login token expired; update the saved credentials"
+		return result
+	}
+	if err != nil {
+		result.Error = safeRequestError(ctx, err)
+		return result
+	}
+	if code < 200 || code >= 300 {
+		result.Error = fmt.Sprintf("web balance returned HTTP %d", code)
+		return result
+	}
+	balance, err := parseWebBalance(body)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	result.Success, result.Mode, result.Remaining, result.Unlimited, result.Unit = true, balanceModeWeb, &balance, false, "USD"
+	return result
+}
+
+func parseWebBalance(body []byte) (float64, error) {
+	obj, ok := parseNumberJSONObject(body)
+	if !ok {
+		return 0, errors.New("web balance response is not a JSON object")
+	}
+	if code, exists := obj["code"]; exists {
+		number, valid := code.(json.Number)
+		if !valid || !jsonNumberIsZero(number) {
+			return 0, errors.New("web balance response indicates failure")
+		}
+	}
+	for _, m := range unwrapCheckinObjects(obj) {
+		if balance, valid := finiteJSONNumber(m["balance"]); valid {
+			return balance, nil
+		}
+	}
+	return 0, errors.New("web balance response has no valid numeric balance")
+}
+
+func jsonNumberIsZero(value json.Number) bool {
+	coefficient := strings.SplitN(strings.ToLower(value.String()), "e", 2)[0]
+	return strings.Trim(coefficient, "-0.") == ""
 }
 
 func usageQueryFromSettings(settings Settings) UsageQuery {
@@ -136,7 +231,7 @@ func probeBillingWithRetry(ctx context.Context, client *http.Client, provider Pr
 	if errURL != nil {
 		return nil, "invalid_url"
 	}
-	status, body, errRequest := requestWithRetries(ctx, client, billingURL, provider, "billing", retryCount, report)
+	status, body, _, errRequest := requestWithRetries(ctx, client, billingURL, provider, "billing", retryCount, report)
 	if errRequest != nil {
 		if errRequest.Error() == "billing response read failed" {
 			return nil, "read_failed"
@@ -164,14 +259,14 @@ func probeBillingWithRetry(ctx context.Context, client *http.Client, provider Pr
 	return billing, ""
 }
 
-func requestWithRetries(ctx context.Context, client *http.Client, rawURL string, provider ProviderSecret, endpoint string, retryCount int, report func(RetryProgress)) (int, []byte, error) {
+func requestWithRetries(ctx context.Context, client *http.Client, rawURL string, provider ProviderSecret, endpoint string, retryCount int, report func(RetryProgress)) (int, []byte, string, error) {
 	if retryCount < 0 {
 		retryCount = 0
 	}
 	for attempt := 0; attempt <= retryCount; attempt++ {
 		request, errRequest := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if errRequest != nil {
-			return 0, nil, errors.New("request_failed")
+			return 0, nil, "", errors.New("request_failed")
 		}
 		request.Header.Set("Accept", "application/json")
 		request.Header.Set("Authorization", "Bearer "+provider.APIKey)
@@ -181,12 +276,16 @@ func requestWithRetries(ctx context.Context, client *http.Client, rawURL string,
 			if attempt < retryCount && retryableRequestError(ctx, errDo) {
 				if !waitForRetry(ctx, attempt+1, provider, endpoint, retryCount, report) {
 					clearRetryProgress(provider, endpoint, report)
-					return 0, nil, errDo
+					return 0, nil, "", errDo
 				}
 				continue
 			}
 			clearRetryProgress(provider, endpoint, report)
-			return 0, nil, errDo
+			return 0, nil, "", errDo
+		}
+		finalOrigin := ""
+		if response.Request != nil {
+			finalOrigin, _ = normalizeSiteOrigin(response.Request.URL.String())
 		}
 		body, errRead := io.ReadAll(io.LimitReader(response.Body, maxUsageResponseBytes+1))
 		_ = response.Body.Close()
@@ -194,30 +293,30 @@ func requestWithRetries(ctx context.Context, client *http.Client, rawURL string,
 			if attempt < retryCount {
 				if !waitForRetry(ctx, attempt+1, provider, endpoint, retryCount, report) {
 					clearRetryProgress(provider, endpoint, report)
-					return 0, nil, errRead
+					return 0, nil, "", errRead
 				}
 				continue
 			}
 			clearRetryProgress(provider, endpoint, report)
-			return response.StatusCode, nil, errors.New(endpoint + " response read failed")
+			return response.StatusCode, nil, finalOrigin, errors.New(endpoint + " response read failed")
 		}
 		if len(body) > maxUsageResponseBytes {
 			clearRetryProgress(provider, endpoint, report)
-			return response.StatusCode, body, fmt.Errorf("%s response exceeds 1 MiB", endpoint)
+			return response.StatusCode, body, finalOrigin, fmt.Errorf("%s response exceeds 1 MiB", endpoint)
 		}
 		if attempt < retryCount && (len(bytesTrimSpace(body)) == 0 || retryableStatus(response.StatusCode)) {
 			if !waitForRetry(ctx, attempt+1, provider, endpoint, retryCount, report) {
 				clearRetryProgress(provider, endpoint, report)
-				return response.StatusCode, body, ctx.Err()
+				return response.StatusCode, body, finalOrigin, ctx.Err()
 			}
 			continue
 		}
 		if report != nil {
 			report(RetryProgress{ProviderID: provider.ID, Endpoint: endpoint})
 		}
-		return response.StatusCode, body, nil
+		return response.StatusCode, body, finalOrigin, nil
 	}
-	return 0, nil, errors.New("request_failed")
+	return 0, nil, "", errors.New("request_failed")
 }
 
 func usageRequestError(ctx context.Context, err error) string {

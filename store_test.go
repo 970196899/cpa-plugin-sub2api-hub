@@ -1009,19 +1009,127 @@ func TestStoreCheckinRefreshCandidates(t *testing.T) {
 	}
 }
 
+func TestStoreCheckinCredentialRotationCAS(t *testing.T) {
+	for _, operation := range []string{"same access", "new access", "clear access", "new refresh", "clear refresh", "clear both", "empty access clear", "metadata"} {
+		t.Run(operation, func(t *testing.T) {
+			s, id := newCheckinRefreshStore(t)
+			access, refresh := "old-access", "old-refresh"
+			if operation == "empty access clear" {
+				access = ""
+			}
+			if _, err := s.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, Token: &access, RefreshToken: &refresh}); err != nil {
+				t.Fatal(err)
+			}
+			sites, _ := s.checkinSiteViews(t.Context())
+			origin := sites[0].Origin
+			before, found, err := s.webCredentialsByOrigin(t.Context(), origin)
+			if err != nil || !found {
+				t.Fatalf("credentials found=%v err=%v", found, err)
+			}
+			u := CheckinSiteUpdate{SiteID: id}
+			switch operation {
+			case "same access":
+				u.Token = ptrString(access)
+			case "new access":
+				u.Token = ptrString("manual-access")
+			case "clear access", "empty access clear":
+				u.Token = ptrString("")
+			case "new refresh":
+				u.RefreshToken = ptrString("manual-refresh")
+			case "clear refresh":
+				u.RefreshToken = ptrString("")
+			case "clear both":
+				u.Token, u.RefreshToken = ptrString(""), ptrString("")
+			case "metadata":
+				u.ProtocolMode = ptrString("zz")
+			}
+			if _, err := s.updateCheckinSite(t.Context(), u); err != nil {
+				t.Fatal(err)
+			}
+			manual, _, err := s.webCredentialsByOrigin(t.Context(), origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ok, err := s.persistCheckinTokens(t.Context(), before, "background-access", "background-refresh", webRefreshBalance)
+			if err != nil || ok != (operation == "metadata") {
+				t.Fatalf("CAS applied=%v err=%v", ok, err)
+			}
+			if operation != "metadata" {
+				got, _, err := s.webCredentialsByOrigin(t.Context(), origin)
+				if err != nil || got.token != manual.token || got.refreshToken != manual.refreshToken || !bytes.Equal(got.tokenCipher, manual.tokenCipher) || !bytes.Equal(got.refreshCipher, manual.refreshCipher) {
+					t.Fatal("manual credential overwritten")
+				}
+			}
+			assertFilesDoNotContain(t, s.dataDir, []string{"old-access", refresh, "manual-access", "manual-refresh", "background-access", "background-refresh"})
+		})
+	}
+	for _, use := range []webRefreshUse{webRefreshBalance, webRefreshCheckin} {
+		t.Run(fmt.Sprint("state isolation ", use), func(t *testing.T) {
+			s, id := newCheckinRefreshStore(t)
+			if _, err := s.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, Token: ptrString("access"), RefreshToken: ptrString("refresh")}); err != nil {
+				t.Fatal(err)
+			}
+			observed := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+			if err := s.recordCheckinResult(t.Context(), "previous", "auto", CheckinResult{SiteID: id, DetectedProtocol: "zz", Status: "token_expired", Message: "preserve", Reward: floatPointer(3), Unit: "USD", ObservedAt: observed}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(`UPDATE checkin_sites SET last_scheduled_slot='manual-slot'; INSERT INTO checkin_daily(local_date,plan_key,planned_minute,auto_consumed) VALUES('2026-12-03','fixture','08:30',1) ON CONFLICT(local_date) DO UPDATE SET plan_key='fixture',planned_minute='08:30',auto_consumed=1`); err != nil {
+				t.Fatal(err)
+			}
+			views, _ := s.checkinSiteViews(t.Context())
+			before, _, err := s.webCredentialsByOrigin(t.Context(), views[0].Origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.persistCheckinTokens(t.Context(), before, "new-access", "new-refresh", use); err != nil || !ok {
+				t.Fatalf("applied=%v err=%v", ok, err)
+			}
+			views, _ = s.checkinSiteViews(t.Context())
+			v := views[0]
+			wantStatus, wantMessage := "token_expired", "preserve"
+			if use == webRefreshCheckin {
+				wantStatus, wantMessage = "", ""
+			}
+			if v.LastStatus != wantStatus || v.LastMessage != wantMessage || v.DetectedProtocol != "zz" || v.LastScheduledSlot != "manual-slot" || v.LastReward == nil || *v.LastReward != 3 || v.LastUnit != "USD" || v.LastCheckinAt == nil || !v.LastCheckinAt.Equal(observed) {
+				t.Fatalf("state changed: %+v", v)
+			}
+			var consumed int
+			var key, minute string
+			if err := s.db.QueryRow(`SELECT plan_key,planned_minute,auto_consumed FROM checkin_daily WHERE local_date='2026-12-03'`).Scan(&key, &minute, &consumed); err != nil || key != "fixture" || minute != "08:30" || consumed != 1 {
+				t.Fatal("daily state changed")
+			}
+			logs, err := s.checkinLogs(t.Context(), id, 10, 0)
+			if err != nil || len(logs) != 1 || logs[0].Status != "token_expired" || logs[0].Message != "preserve" {
+				t.Fatal("logs changed")
+			}
+		})
+	}
+}
+
 func TestStoreCheckinRefreshRotationAtomic(t *testing.T) {
 	s, id := newCheckinRefreshStore(t)
 	ctx := context.Background()
-	if err := s.persistCheckinTokens(ctx, id, "new-access-1234", "new-refresh-9876"); err != nil {
+	sites, _ := s.checkinSiteViews(ctx)
+	before, _, err := s.webCredentialsByOrigin(ctx, sites[0].Origin)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.persistCheckinTokens(ctx, "missing", "a", "r"); err == nil {
+	if applied, err := s.persistCheckinTokens(ctx, before, "new-access-1234", "new-refresh-9876", webRefreshCheckin); err != nil || !applied {
+		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+	missing := before
+	missing.siteID = "missing"
+	if applied, err := s.persistCheckinTokens(ctx, missing, "a", "r", webRefreshCheckin); err != nil || applied {
 		t.Fatal("missing site accepted")
+	}
+	before, _, err = s.webCredentialsByOrigin(ctx, sites[0].Origin)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`CREATE TRIGGER reject_rotation BEFORE UPDATE OF refresh_token_cipher ON checkin_sites BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.persistCheckinTokens(ctx, id, "discarded-access", "discarded-refresh"); err == nil {
+	if _, err := s.persistCheckinTokens(ctx, before, "discarded-access", "discarded-refresh", webRefreshCheckin); err == nil {
 		t.Fatal("write failure hidden")
 	}
 	if err := s.recordCheckinResult(ctx, "failed", "manual", CheckinResult{SiteID: id, Status: "failed"}); err != nil {
@@ -1029,7 +1137,6 @@ func TestStoreCheckinRefreshRotationAtomic(t *testing.T) {
 	}
 	dir := s.dataDir
 	_ = s.close()
-	var err error
 	s, err = openStore(dir)
 	if err != nil {
 		t.Fatal(err)

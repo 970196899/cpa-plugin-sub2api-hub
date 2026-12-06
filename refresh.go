@@ -132,11 +132,12 @@ func newApplicationWithDeps(dataDir string, prober balanceProber, checkinExec ch
 	if errStore != nil {
 		return nil, errStore
 	}
+	credentials := newWebCredentialCoordinator(storage)
 	if prober == nil {
-		prober = sub2APIProber{}
+		prober = sub2APIProber{credentials: credentials}
 	}
 	if checkinExec == nil {
-		checkinExec = sub2APICheckinExecutor{persistTokens: storage.persistCheckinTokens}
+		checkinExec = sub2APICheckinExecutor{credentials: credentials}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &application{

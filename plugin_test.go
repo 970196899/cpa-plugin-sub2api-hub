@@ -674,6 +674,81 @@ func TestManagementCheckinRefreshTokenLifecycleAndRedaction(t *testing.T) {
 	}
 }
 
+func TestManagementCheckinOpenMindsManualProtocol(t *testing.T) {
+	requests := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.URL.Path
+		if r.URL.Path == "/claim/api/status" {
+			w.Write([]byte(`{"enabled":true}`))
+			return
+		}
+		if r.URL.Path == "/claim/api/daily" {
+			w.Write([]byte(`{"amount":0}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+	if _, err := app.replaceProviders(t.Context(), []ProviderInput{{SourceType: "codex-api-key", SourceRef: "manual-openminds", Name: "Fixture", BaseURL: server.URL, APIKey: "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := app.store.checkinSiteViews(t.Context())
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("sites=%d err=%v", len(sites), err)
+	}
+	id := sites[0].ID
+	body, _ := json.Marshal(map[string]any{"site_id": id, "protocol_mode": "openminds", "token": "web-fixture"})
+	resp := handleManagement(app, managementRequest{Method: "PUT", Path: apiPathPrefix + "/checkin/site", Body: body})
+	if resp.StatusCode != 200 {
+		t.Fatalf("PUT openminds=%d %s", resp.StatusCode, resp.Body)
+	}
+	var saved struct {
+		Site CheckinSiteView `json:"site"`
+	}
+	if err := json.Unmarshal(resp.Body, &saved); err != nil || saved.Site.ProtocolMode != "openminds" {
+		t.Fatalf("saved=%+v err=%v", saved, err)
+	}
+	resp = handleManagement(app, managementRequest{Method: "GET", Path: apiPathPrefix + "/state"})
+	var state StateResponse
+	if err := json.Unmarshal(resp.Body, &state); err != nil || state.CheckinSites[0].ProtocolMode != "openminds" {
+		t.Fatalf("readback=%s err=%v", resp.Body, err)
+	}
+	var mode string
+	if err := app.store.db.QueryRow(`SELECT protocol_mode FROM checkin_sites WHERE id=?`, id).Scan(&mode); err != nil || mode != "openminds" {
+		t.Fatalf("mode=%q err=%v", mode, err)
+	}
+	runBody, _ := json.Marshal(map[string]any{"site_ids": []string{id}})
+	resp = handleManagement(app, managementRequest{Method: "POST", Path: apiPathPrefix + "/checkin/run", Body: runBody})
+	if resp.StatusCode != 202 {
+		t.Fatalf("run=%d %s", resp.StatusCode, resp.Body)
+	}
+	app.mu.RLock()
+	var done <-chan struct{}
+	if app.checkinActive != nil {
+		done = app.checkinActive.done
+	}
+	app.mu.RUnlock()
+	if done != nil {
+		waitDone(t, done)
+	}
+	for _, want := range []string{"GET /claim/api/status", "POST /claim/api/daily"} {
+		select {
+		case got := <-requests:
+			if got != want {
+				t.Fatalf("request=%q want=%q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("request missing")
+		}
+	}
+	select {
+	case extra := <-requests:
+		t.Fatalf("unexpected request %q", extra)
+	default:
+	}
+}
+
 func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
 	release := make(chan struct{})
 	exec := &testCheckinExecutor{release: release, started: make(chan CheckinSiteSecret, 4)}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -382,6 +383,851 @@ func (e *testCheckinExecutor) Execute(ctx context.Context, site CheckinSiteSecre
 		Unit:             "USD",
 		Message:          "ok",
 		ObservedAt:       time.Now().UTC(),
+	}
+}
+
+func balanceWebFixture(t *testing.T, origin, access, refresh string, count int) (*application, []ProviderSecret, string) {
+	t.Helper()
+	app, err := newApplicationWithDeps(t.TempDir(), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.close() })
+	var inputs []ProviderInput
+	for i := 1; i <= count; i++ {
+		inputs = append(inputs, ProviderInput{SourceType: "codex-api-key", SourceRef: fmt.Sprint(i), Name: fmt.Sprint(i), BaseURL: origin + "/v1", APIKey: fmt.Sprintf("api-fixture-%d", i)})
+	}
+	if _, err := app.replaceProviders(t.Context(), inputs); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := app.store.checkinSiteViews(t.Context())
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("sites=%d err=%v", len(sites), err)
+	}
+	if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: sites[0].ID, Token: &access, RefreshToken: &refresh}); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := app.store.providerSecrets(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, providers, sites[0].ID
+}
+
+func TestBalanceWebFallbackFlow(t *testing.T) {
+	for _, tc := range []struct {
+		name, access, refresh, meBody string
+		usageCode, meCode             int
+		wantSuccess                   bool
+		wantRefresh, wantMe           int
+	}{
+		{"direct", "web-access", "", `{"data":{"balance":-1,"email":"private-personal"}}`, 404, 200, true, 0, 1},
+		{"refresh only", "", "old-refresh", `{"balance":0}`, 404, 200, true, 1, 1},
+		{"401 refresh", "old-access", "old-refresh", `{"balance":3}`, 404, 401, true, 1, 2},
+		{"no tokens", "", "", `{}`, 404, 200, false, 0, 0},
+		{"usage unauthorized", "web-access", "", `{}`, 401, 200, false, 0, 0},
+		{"usage failed", "web-access", "", `{}`, 500, 200, false, 0, 0},
+		{"me forbidden", "web-access", "", `{"balance":3}`, 404, 403, false, 0, 1},
+		{"expired no refresh", "web-access", "", `{}`, 404, 401, false, 0, 1},
+		{"invalid payload", "web-access", "", `{"balance":"3","error":"web-access"}`, 404, 200, false, 0, 1},
+		{"legacy unlimited", "web-access", "", `{}`, 200, 200, true, 0, 0},
+		{"retry remains 401", "old-access", "old-refresh", `{}`, 404, 401, false, 1, 2},
+		{"oversized", "web-access", "", strings.Repeat("x", maxUsageResponseBytes+1), 404, 200, false, 0, 1},
+		{"refresh rejected", "", "old-refresh", `{}`, 404, 400, false, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var me, rotations, billing atomic.Int32
+			var app *application
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/usage":
+					if r.Header.Get("Authorization") != "Bearer api-fixture-1" || r.URL.Query().Get("days") != "14" || r.URL.Query().Get("timezone") != "UTC" {
+						t.Error("usage auth/query changed")
+					}
+					w.WriteHeader(tc.usageCode)
+					if tc.usageCode == 200 {
+						fmt.Fprint(w, `{"remaining":-1,"unit":"USD","usage":{"rpm":1}}`)
+					} else {
+						fmt.Fprint(w, `{"error":"fixture"}`)
+					}
+				case "/v1/sub2api/billing":
+					billing.Add(1)
+					w.WriteHeader(404)
+				case "/api/v1/auth/refresh":
+					rotations.Add(1)
+					if tc.name == "refresh rejected" {
+						w.WriteHeader(400)
+						fmt.Fprint(w, "old-refresh")
+						return
+					}
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"new-access","refresh_token":"new-refresh"}}`)
+				case "/api/v1/auth/me":
+					me.Add(1)
+					auth := r.Header.Get("Authorization")
+					if strings.Contains(auth, "api-fixture") {
+						t.Error("API key sent to webpage")
+					}
+					if auth == "Bearer new-access" {
+						got, _, err := app.store.webCredentialsByOrigin(r.Context(), "http://"+r.Host)
+						if err != nil || got.token != "new-access" || got.refreshToken != "new-refresh" {
+							t.Error("web retry before persistence")
+						}
+						if tc.name != "retry remains 401" {
+							fmt.Fprint(w, tc.meBody)
+							return
+						}
+					}
+					w.WriteHeader(tc.meCode)
+					fmt.Fprint(w, tc.meBody)
+				default:
+					t.Error("unexpected endpoint")
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			var providers []ProviderSecret
+			app, providers, _ = balanceWebFixture(t, server.URL, tc.access, tc.refresh, 1)
+			settings, _ := app.store.settings(t.Context())
+			settings.UsageDays, settings.UsageTimezone = 14, "UTC"
+			got := app.prober.Probe(t.Context(), providers[0], settings)
+			if got.Success != tc.wantSuccess || me.Load() != int32(tc.wantMe) || rotations.Load() != int32(tc.wantRefresh) {
+				t.Fatalf("snapshot=%+v me=%d refresh=%d", got, me.Load(), rotations.Load())
+			}
+			if tc.name == "legacy unlimited" {
+				if !got.Unlimited || got.Mode != "legacy" || got.BillingError != "not_supported" || got.UsageQuery == nil || len(got.Usage) == 0 || billing.Load() != 1 {
+					t.Fatalf("legacy changed=%+v", got)
+				}
+			} else {
+				if billing.Load() != 0 {
+					t.Fatal("web fallback requested billing")
+				}
+				if tc.wantSuccess && (got.Mode != "web_balance" || got.Unlimited || got.Unit != "USD" || got.Remaining == nil || got.UsageQuery != nil || len(got.Details) != 0 || len(got.Usage) != 0) {
+					t.Fatalf("web snapshot=%+v", got)
+				}
+			}
+			if !got.Success && got.Error == "" {
+				t.Fatal("missing safe error")
+			}
+			raw, _ := json.Marshal(got)
+			for _, secret := range []string{"web-access", "old-access", "old-refresh", "new-access", "new-refresh", "private-personal"} {
+				if strings.Contains(string(raw), secret) {
+					t.Fatal("web response leaked secret")
+				}
+			}
+		})
+	}
+	for _, mismatch := range []string{"scheme", "port"} {
+		t.Run(mismatch, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/me" {
+					calls.Add(1)
+				}
+				w.WriteHeader(404)
+			}))
+			defer server.Close()
+			app, providers, id := balanceWebFixture(t, server.URL, "web-fixture", "", 1)
+			origin := strings.Replace(server.URL, "http:", "https:", 1)
+			if mismatch == "port" {
+				origin = "http://127.0.0.1:1"
+			}
+			if _, err := app.store.db.Exec(`UPDATE checkin_sites SET origin=? WHERE id=?`, origin, id); err != nil {
+				t.Fatal(err)
+			}
+			settings, _ := app.store.settings(t.Context())
+			got := app.prober.Probe(t.Context(), providers[0], settings)
+			if got.Success || got.Error != "upstream returned HTTP 404" || calls.Load() != 0 {
+				t.Fatalf("cross identity=%+v calls=%d", got, calls.Load())
+			}
+		})
+	}
+}
+
+func TestBalanceWebFallbackRedirectAndProxy(t *testing.T) {
+	for _, endpoint := range []string{"/v1/usage", "/api/v1/auth/me"} {
+		t.Run("redirect "+endpoint, func(t *testing.T) {
+			var webTarget atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/usage" || r.Header.Get("Authorization") != "" {
+					webTarget.Add(1)
+				}
+				w.WriteHeader(404)
+			}))
+			defer target.Close()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == endpoint {
+					http.Redirect(w, r, target.URL+r.URL.Path, 307)
+					return
+				}
+				w.WriteHeader(404)
+			}))
+			defer server.Close()
+			app, providers, _ := balanceWebFixture(t, server.URL, "private-web", "", 1)
+			settings, _ := app.store.settings(t.Context())
+			got := app.prober.Probe(t.Context(), providers[0], settings)
+			if got.Success || webTarget.Load() != 0 {
+				t.Fatalf("redirect result=%+v target credential requests=%d", got, webTarget.Load())
+			}
+		})
+	}
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprint("proxy own=", own), func(t *testing.T) {
+			var global, private atomic.Int32
+			proxy := func(counter *atomic.Int32) *httptest.Server {
+				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					counter.Add(1)
+					if r.URL.Host != "fixture.invalid" {
+						t.Error("proxy host changed")
+					}
+					if r.URL.Path == "/v1/usage" {
+						if r.Header.Get("Authorization") != "Bearer api-fixture-1" {
+							t.Error("usage auth")
+						}
+						w.WriteHeader(404)
+						return
+					}
+					if r.URL.Path != "/api/v1/auth/me" || r.Header.Get("Authorization") != "Bearer private-web" {
+						t.Error("web auth/path")
+					}
+					if r.Header.Get("Proxy-Authorization") == "" {
+						t.Error("proxy credentials missing")
+					}
+					fmt.Fprint(w, `{"balance":-2.5}`)
+				}))
+			}
+			g, p := proxy(&global), proxy(&private)
+			defer g.Close()
+			defer p.Close()
+			app, providers, _ := balanceWebFixture(t, "http://fixture.invalid", "private-web", "", 1)
+			settings, _ := app.store.settings(t.Context())
+			settings.GlobalProxy = strings.Replace(g.URL, "http://", "http://user:proxy-secret@", 1)
+			if own {
+				providers[0].ProxyURL = strings.Replace(p.URL, "http://", "http://user:proxy-secret@", 1)
+			}
+			got := app.prober.Probe(t.Context(), providers[0], settings)
+			if !got.Success || got.Remaining == nil || *got.Remaining != -2.5 {
+				t.Fatalf("proxy result=%+v", got)
+			}
+			if own && (global.Load() != 0 || private.Load() != 2) || !own && (private.Load() != 0 || global.Load() != 2) {
+				t.Fatalf("proxy priority global=%d own=%d", global.Load(), private.Load())
+			}
+		})
+	}
+}
+
+func TestBalanceWebFallbackCoordinates(t *testing.T) {
+	for _, leader := range []string{"balance", "checkin"} {
+		t.Run(leader, func(t *testing.T) {
+			refreshEntered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			var rotations, oldRequests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/usage" {
+					w.WriteHeader(404)
+					return
+				}
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					if rotations.Add(1) == 1 {
+						close(refreshEntered)
+					}
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(3 * time.Second):
+						t.Error("refresh gate timeout")
+						return
+					}
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"same-access"}}`)
+					return
+				}
+				if r.Header.Get("Authorization") == "Bearer same-access" && rotations.Load() == 0 {
+					oldRequests.Add(1)
+					first := r.URL.Path == "/claim/api/status"
+					if leader == "balance" {
+						first = !first
+					}
+					if !first {
+						select {
+						case <-refreshEntered:
+						case <-time.After(2 * time.Second):
+							t.Error("leader never entered refresh")
+						}
+					}
+					w.WriteHeader(401)
+					return
+				}
+				if r.URL.Path == "/api/v1/auth/me" {
+					fmt.Fprint(w, `{"balance":1}`)
+				} else {
+					fmt.Fprint(w, `{"claimed_today":true}`)
+				}
+			}))
+			defer server.Close()
+			defer unblock()
+			app, providers, id := balanceWebFixture(t, server.URL, "same-access", "old-refresh", 2)
+			if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, ProtocolMode: ptrString("openminds")}); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.store.recordCheckinResult(t.Context(), "old", "manual", CheckinResult{SiteID: id, Status: "token_expired", Message: "preserve"}); err != nil {
+				t.Fatal(err)
+			}
+			settings, _ := app.store.settings(t.Context())
+			balanceResults := make(chan BalanceSnapshot, 2)
+			var checkinDone <-chan struct{}
+			launchBalance := func() {
+				for _, provider := range providers {
+					go func(p ProviderSecret) { balanceResults <- app.prober.Probe(t.Context(), p, settings) }(provider)
+				}
+			}
+			launchCheckin := func() {
+				_, done, err := app.startCheckinWithDone(t.Context(), []string{id})
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkinDone = done
+			}
+			if leader == "balance" {
+				launchBalance()
+			} else {
+				launchCheckin()
+			}
+			select {
+			case <-refreshEntered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("refresh never started")
+			}
+			if leader == "balance" {
+				launchCheckin()
+			} else {
+				launchBalance()
+			}
+			// 另一站的真实请求不受本站挂起的续期锁阻塞。
+			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"remaining":2}`) }))
+			defer other.Close()
+			independent := app.prober.Probe(t.Context(), ProviderSecret{ID: "other", BaseURL: other.URL, APIKey: "other"}, settings)
+			if !independent.Success {
+				t.Fatal("other origin blocked")
+			}
+			unblock()
+			for i := 0; i < 2; i++ {
+				select {
+				case got := <-balanceResults:
+					if !got.Success || got.Remaining == nil || *got.Remaining != 1 {
+						t.Fatalf("balance=%+v", got)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("balance waiter blocked")
+				}
+			}
+			waitDone(t, checkinDone)
+			if rotations.Load() != 1 {
+				t.Fatalf("refresh calls=%d old requests=%d", rotations.Load(), oldRequests.Load())
+			}
+			credentials, _, err := app.store.webCredentialsByOrigin(t.Context(), server.URL)
+			if err != nil || credentials.token != "same-access" || credentials.refreshToken != "old-refresh" {
+				t.Fatal("same-token rotation lost")
+			}
+		})
+	}
+}
+
+func TestBalanceWebFallbackConcurrentManualWrite(t *testing.T) {
+	for _, operation := range []string{"access replace", "access clear", "refresh replace", "refresh clear", "both clear", "empty access clear"} {
+		t.Run(operation, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			var obsoleteRequests, refreshCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/usage" {
+					w.WriteHeader(404)
+					return
+				}
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					refreshCalls.Add(1)
+					close(entered)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(3 * time.Second):
+						t.Error("gate timeout")
+						return
+					}
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"obsolete-access","refresh_token":"obsolete-refresh"}}`)
+					return
+				}
+				if r.Header.Get("Authorization") == "Bearer obsolete-access" {
+					obsoleteRequests.Add(1)
+				}
+				if r.Header.Get("Authorization") == "Bearer manual-access" {
+					fmt.Fprint(w, `{"balance":1}`)
+				} else {
+					w.WriteHeader(401)
+				}
+			}))
+			defer server.Close()
+			defer unblock()
+			access := "old-access"
+			if operation == "empty access clear" {
+				access = ""
+			}
+			app, _, id := balanceWebFixture(t, server.URL, access, "old-refresh", 1)
+			if err := app.store.recordCheckinResult(t.Context(), "unchanged", "manual", CheckinResult{SiteID: id, Status: "token_expired", Message: "state preserved", DetectedProtocol: "zz"}); err != nil {
+				t.Fatal(err)
+			}
+			_, done, err := app.startRefreshWithDone(t.Context(), "manual", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("fallback refresh not entered")
+			}
+			patch := map[string]any{"site_id": id}
+			switch operation {
+			case "access replace":
+				patch["token"] = "manual-access"
+			case "access clear", "empty access clear":
+				patch["token"] = ""
+			case "refresh replace":
+				patch["refresh_token"] = "manual-refresh"
+			case "refresh clear":
+				patch["refresh_token"] = ""
+			case "both clear":
+				patch["token"], patch["refresh_token"] = "", ""
+			}
+			body, _ := json.Marshal(patch)
+			resp := handleManagement(app, managementRequest{Method: "PUT", Path: apiPathPrefix + "/checkin/site", Body: body})
+			if resp.StatusCode != 200 {
+				t.Fatalf("manual edit blocked=%d %s", resp.StatusCode, resp.Body)
+			}
+			manual, _, err := app.store.webCredentialsByOrigin(t.Context(), server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			views, _ := app.store.checkinSiteViews(t.Context())
+			wantStatus, wantMessage := views[0].LastStatus, views[0].LastMessage
+			unblock()
+			waitDone(t, done)
+			got, _, err := app.store.webCredentialsByOrigin(t.Context(), server.URL)
+			if err != nil || !sameWebCredentials(got, manual) || obsoleteRequests.Load() != 0 || refreshCalls.Load() != 1 {
+				t.Fatal("old rotation overwrote manual credentials or retried obsolete response")
+			}
+			views, _ = app.store.checkinSiteViews(t.Context())
+			if views[0].LastStatus != wantStatus || views[0].LastMessage != wantMessage {
+				t.Fatal("balance altered checkin state")
+			}
+			if err := app.close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := openStore(app.dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.close()
+			got, _, err = reopened.webCredentialsByOrigin(t.Context(), server.URL)
+			if err != nil || !sameWebCredentials(got, manual) {
+				t.Fatal("manual values lost on restart")
+			}
+		})
+	}
+}
+
+func TestBalanceWebFallbackStoredAmount(t *testing.T) {
+	for _, amount := range []float64{0, -1, -2.5} {
+		t.Run(fmt.Sprint(amount), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/usage" {
+					w.WriteHeader(404)
+					return
+				}
+				fmt.Fprintf(w, `{"data":{"balance":%g,"email":"private-personal"}}`, amount)
+			}))
+			defer server.Close()
+			app, providers, id := balanceWebFixture(t, server.URL, "web-fixture", "", 1)
+			if err := app.store.recordCheckinResult(t.Context(), "state", "manual", CheckinResult{SiteID: id, Status: "token_expired", Message: "preserve"}); err != nil {
+				t.Fatal(err)
+			}
+			_, done, err := app.startRefreshWithDone(t.Context(), "manual", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, done)
+			check := func(snapshot *BalanceSnapshot) {
+				t.Helper()
+				if snapshot == nil || !snapshot.Success || snapshot.Mode != "web_balance" || snapshot.Unlimited || snapshot.Remaining == nil || *snapshot.Remaining != amount || snapshot.Unit != "USD" {
+					t.Fatalf("stored=%+v", snapshot)
+				}
+			}
+			latest, err := app.store.latestSnapshot(t.Context(), providers[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(latest)
+			history, err := app.store.history(t.Context(), providers[0].ID, 10, 0)
+			if err != nil || len(history) != 1 {
+				t.Fatalf("history=%v err=%v", history, err)
+			}
+			check(&history[0])
+			state, err := app.state(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(state.Providers[0].Latest)
+			if state.CheckinSites[0].LastStatus != "token_expired" || state.CheckinSites[0].LastMessage != "preserve" {
+				t.Fatal("web query changed checkin")
+			}
+			raw, _ := json.Marshal(state)
+			if strings.Contains(string(raw), "private-personal") || strings.Contains(string(raw), "web-fixture") {
+				t.Fatal("response persisted private fields")
+			}
+			if err := app.close(); err != nil {
+				t.Fatal(err)
+			}
+			s, err := openStore(app.dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.close()
+			latest, err = s.latestSnapshot(t.Context(), providers[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(latest)
+		})
+	}
+}
+
+func TestCheckinCredentialRotationInFlight(t *testing.T) {
+	for _, operation := range []string{"replace access", "clear both", "empty access clear"} {
+		t.Run(operation, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					close(entered)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(3 * time.Second):
+						t.Error("refresh gate timeout")
+						return
+					}
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"obsolete-access","refresh_token":"obsolete-refresh"}}`)
+					return
+				}
+				requests.Add(1)
+				if r.Header.Get("Authorization") != "Bearer manual-access" {
+					t.Error("used an uncommitted or cleared token")
+				}
+				fmt.Fprint(w, `{"claimed_today":true}`)
+			}))
+			defer server.Close()
+			app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+			defer unblock()
+			if _, err := app.replaceProviders(t.Context(), []ProviderInput{{SourceType: "codex-api-key", SourceRef: "race", Name: "Fixture", BaseURL: server.URL, APIKey: "fixture"}}); err != nil {
+				t.Fatal(err)
+			}
+			sites, _ := app.store.checkinSiteViews(t.Context())
+			id := sites[0].ID
+			if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, ProtocolMode: ptrString("openminds"), RefreshToken: ptrString("old-refresh")}); err != nil {
+				t.Fatal(err)
+			}
+			_, done, err := app.startCheckinWithDone(t.Context(), []string{id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("refresh not reached")
+			}
+			u := CheckinSiteUpdate{SiteID: id, Token: ptrString("")}
+			if operation == "replace access" {
+				u.Token = ptrString("manual-access")
+			}
+			if operation == "clear both" {
+				u.RefreshToken = ptrString("")
+			}
+			if _, err := app.store.updateCheckinSite(t.Context(), u); err != nil {
+				t.Fatal(err)
+			}
+			unblock()
+			waitDone(t, done)
+			got, _, err := app.store.webCredentialsByOrigin(t.Context(), server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if operation == "replace access" {
+				if got.token != "manual-access" || requests.Load() != 1 {
+					t.Fatal("manual replacement not reused")
+				}
+			} else if got.token != "" || requests.Load() != 0 {
+				t.Fatal("cleared access resurrected")
+			}
+			if got.refreshToken == "obsolete-refresh" {
+				t.Fatal("old refresh response overwrote manual state")
+			}
+		})
+	}
+}
+
+func TestCheckinCredentialRotationClose(t *testing.T) {
+	entered, cancelled := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		close(entered)
+		select {
+		case <-r.Context().Done():
+			close(cancelled)
+		case <-time.After(3 * time.Second):
+			t.Error("close failed to cancel refresh")
+		}
+	}))
+	defer server.Close()
+	app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+	if _, err := app.replaceProviders(t.Context(), []ProviderInput{{SourceType: "codex-api-key", SourceRef: "close-refresh", Name: "Fixture", BaseURL: server.URL, APIKey: "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	sites, _ := app.store.checkinSiteViews(t.Context())
+	id := sites[0].ID
+	if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, RefreshToken: ptrString("old-refresh")}); err != nil {
+		t.Fatal(err)
+	}
+	_, done, err := app.startCheckinWithDone(t.Context(), []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("refresh not reached")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- app.close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("close blocked")
+	}
+	waitDone(t, done)
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("network not cancelled")
+	}
+	s, err := openStore(app.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	got, _, err := s.webCredentialsByOrigin(t.Context(), server.URL)
+	if err != nil || got.token != "" || got.refreshToken != "old-refresh" {
+		t.Fatal("cancel changed credentials")
+	}
+}
+
+type flightWaitContext struct {
+	context.Context
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *flightWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
+func TestCheckinCredentialRotationWaiters(t *testing.T) {
+	for _, mode := range []string{"success", "failure", "waiter cancellation"} {
+		t.Run(mode, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if n == 1 {
+					close(entered)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(3 * time.Second):
+						t.Error("gate timeout")
+						return
+					}
+				}
+				if mode == "failure" && n == 1 {
+					w.WriteHeader(500)
+					return
+				}
+				fmt.Fprint(w, `{"code":0,"data":{"access_token":"rotated-access"}}`)
+			}))
+			defer server.Close()
+			storage, id := newCheckinRefreshStore(t)
+			// 测试站点身份保持真实外键，HTTP 只指向回环服务。
+			if _, err := storage.db.Exec(`UPDATE checkin_sites SET origin=? WHERE id=?`, server.URL, id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := storage.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, RefreshToken: ptrString("old-refresh")}); err != nil {
+				t.Fatal(err)
+			}
+			before, _, err := storage.webCredentialsByOrigin(t.Context(), server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			coordinator := newWebCredentialCoordinator(storage)
+			results := make(chan error, 2)
+			go func() {
+				_, err := coordinator.refresh(t.Context(), server.Client(), before, webRefreshCheckin)
+				results <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("refresh not reached")
+			}
+			waitCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			observer := &flightWaitContext{Context: waitCtx, entered: make(chan struct{})}
+			go func() {
+				_, err := coordinator.refresh(observer, server.Client(), before, webRefreshBalance)
+				results <- err
+			}()
+			select {
+			case <-observer.entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("waiter not reached")
+			}
+			if mode == "waiter cancellation" {
+				cancel()
+				select {
+				case err := <-results:
+					if err == nil {
+						t.Fatal("cancelled waiter succeeded")
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("waiter stuck")
+				}
+			}
+			unblock()
+			n := 2
+			if mode == "waiter cancellation" {
+				n = 1
+			}
+			for i := 0; i < n; i++ {
+				select {
+				case err := <-results:
+					if (err != nil) != (mode == "failure") {
+						t.Fatalf("refresh err=%v mode=%s", err, mode)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("flight stuck")
+				}
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("same flight refresh calls=%d", calls.Load())
+			}
+			if mode == "failure" {
+				if _, err := coordinator.refresh(t.Context(), server.Client(), before, webRefreshBalance); err != nil {
+					t.Fatal(err)
+				}
+				if calls.Load() != 2 {
+					t.Fatal("independent retry omitted")
+				}
+			}
+		})
+	}
+}
+
+func TestCheckinOpenMindsFollowup(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, post string
+		code               int
+		success            bool
+	}{
+		{"positive", `{"enabled":true}`, `{"amount":1}`, 200, true},
+		{"zero", `{"enabled":true}`, `{"amount":0}`, 200, true},
+		{"absent", `{"enabled":true}`, `{}`, 200, true},
+		{"conflict", `{"enabled":true}`, `{}`, 409, false},
+		{"already text", `{"enabled":true}`, `{"error":"already claimed"}`, 200, false},
+		{"already status", `{"claimed_today":true}`, `{}`, 200, false},
+		{"paused", `{"enabled":false}`, `{}`, 200, false},
+		{"full", `{"available":-1}`, `{}`, 200, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/claim/api/status" {
+					fmt.Fprint(w, tc.status)
+					return
+				}
+				if r.URL.Path == "/claim/api/daily" {
+					w.WriteHeader(tc.code)
+					fmt.Fprint(w, tc.post)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			prober := &testProber{started: make(chan ProviderSecret, 1)}
+			app := newTestApplicationWithDeps(t, prober, nil, nil)
+			providers, err := app.replaceProviders(t.Context(), []ProviderInput{{SourceType: "codex-api-key", SourceRef: "followup", Name: "Fixture", BaseURL: server.URL, APIKey: "fixture"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sites, err := app.store.checkinSiteViews(t.Context())
+			if err != nil || len(sites) != 1 {
+				t.Fatalf("sites=%d err=%v", len(sites), err)
+			}
+			if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: sites[0].ID, ProtocolMode: ptrString("openminds"), Token: ptrString("web-fixture")}); err != nil {
+				t.Fatal(err)
+			}
+			_, done, err := app.startCheckinWithDone(t.Context(), []string{sites[0].ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, done)
+			if tc.success {
+				select {
+				case p := <-prober.started:
+					if p.ID != providers[0].ID {
+						t.Fatal("unrelated provider")
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("success did not refresh balance")
+				}
+			} else {
+				app.mu.RLock()
+				active, pending := app.active, len(app.pendingRefreshIDs)
+				app.mu.RUnlock()
+				prober.mu.Lock()
+				calls := len(prober.calls)
+				prober.mu.Unlock()
+				if calls != 0 || active != nil || pending != 0 {
+					t.Fatal("non-success refreshed balance")
+				}
+			}
+			logs, err := app.store.checkinLogs(t.Context(), sites[0].ID, 10, 0)
+			if err != nil || len(logs) != 1 {
+				t.Fatalf("logs=%+v err=%v", logs, err)
+			}
+			if tc.success && logs[0].Status != "success" {
+				t.Fatalf("logged status=%q", logs[0].Status)
+			}
+		})
 	}
 }
 
@@ -1069,7 +1915,7 @@ func newCheckinTickTestApplication(t *testing.T, dir string, exec checkinExecuto
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if exec == nil {
-		exec = sub2APICheckinExecutor{persistTokens: storage.persistCheckinTokens}
+		exec = sub2APICheckinExecutor{credentials: newWebCredentialCoordinator(storage)}
 	}
 	app := &application{store: storage, prober: &testProber{}, checkinExec: exec, nowFunc: clock.Now, dataDir: dir, ctx: ctx, cancel: cancel,
 		schedulerNotify: make(chan struct{}, 1), checkinNotify: make(chan struct{}, 1), pendingRefreshIDs: make(map[string]struct{}), pendingRefreshRetryDelay: time.Second}

@@ -13,6 +13,29 @@ import (
 	"time"
 )
 
+func TestProbeWebBalancePayload(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		want  float64
+		valid bool
+	}{
+		{`{"balance":1.5}`, 1.5, true}, {`{"code":0,"data":{"balance":0}}`, 0, true},
+		{`{"balance":-1}`, -1, true}, {`{"data":{"balance":-2.5}}`, -2.5, true},
+		{`{"balance":1e200}`, 1e200, true}, {`{"balance":null,"data":{"balance":2}}`, 2, true},
+		{`{"balance":"1"}`, 0, false}, {`{"balance":null}`, 0, false}, {`{"balance":1e309}`, 0, false},
+		{`{"balance":NaN}`, 0, false}, {`{"balance":Infinity}`, 0, false}, {`[]`, 0, false},
+		{`{"code":1,"balance":1}`, 0, false}, {`{"code":"0","balance":1}`, 0, false},
+		{`{"code":null,"balance":1}`, 0, false}, {`{"code":false,"balance":1}`, 0, false},
+		{`{"code":1e-999,"balance":1}`, 0, false}, {`{"code":-0.0e100,"balance":1}`, 1, true},
+		{`{"balance":1} {}`, 0, false}, {`{"data":{"balance":"2"}}`, 0, false},
+	} {
+		got, err := parseWebBalance([]byte(tc.body))
+		if (err == nil) != tc.valid || (tc.valid && got != tc.want) {
+			t.Errorf("body=%s got=%v err=%v want=%v/%v", tc.body, got, err, tc.want, tc.valid)
+		}
+	}
+}
+
 func TestParseUsageResponse(t *testing.T) {
 	valid := true
 	tests := []struct {

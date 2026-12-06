@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +14,275 @@ import (
 	"time"
 	"unicode/utf8"
 )
+
+func credentialCheckinFixture(t *testing.T, site CheckinSiteSecret) (sub2APICheckinExecutor, CheckinSiteSecret, *store) {
+	t.Helper()
+	s, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.close() })
+	if _, err := s.replaceProviders(t.Context(), []ProviderInput{{SourceType: "codex-api-key", SourceRef: "credential-fixture", Name: "Fixture", BaseURL: site.Origin, APIKey: "fixture-key"}}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := s.checkinSiteViews(t.Context())
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("sites=%d err=%v", len(sites), err)
+	}
+	site.ID = sites[0].ID
+	if _, err := s.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: site.ID, Token: &site.Token, RefreshToken: &site.RefreshToken}); err != nil {
+		t.Fatal(err)
+	}
+	return sub2APICheckinExecutor{credentials: newWebCredentialCoordinator(s)}, site, s
+}
+
+// OpenMinds 的识别字段、优先级或金额类型变化，应在真实 HTTP 流程中失败。
+func TestCheckinOpenMindsDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, remembered, statusBody string
+		statusCode                         int
+		legacy                             bool
+	}{
+		{"auto last", "auto", "", `{"enabled":true}`, 200, false},
+		{"manual", "openminds", "", `{"enabled":true}`, 200, false},
+		{"remembered", "auto", "openminds", `{"enabled":true}`, 200, false},
+		{"forget 404", "auto", "openminds", `{}`, 404, true},
+		{"forget HTML", "auto", "openminds", `<html>fallback</html>`, 200, true},
+		{"forget reward", "auto", "openminds", `{"claimed_amount":1}`, 200, true},
+		{"forget numeric string", "auto", "openminds", `{"available":"0.001"}`, 200, true},
+		{"forget boolean string", "auto", "openminds", `{"enabled":"true"}`, 200, true},
+		{"forget overflow", "auto", "openminds", `{"available":1e309}`, 200, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				if r.URL.Path == "/claim/api/status" {
+					w.WriteHeader(tc.statusCode)
+					fmt.Fprint(w, tc.statusBody)
+					return
+				}
+				if r.URL.Path == "/claim/api/daily" {
+					fmt.Fprint(w, `{"amount":1}`)
+					return
+				}
+				if tc.legacy && r.URL.Path == "/api/v1/user/checkin" {
+					fmt.Fprint(w, `{"code":0,"data":{"checked_in":true}}`)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer s.Close()
+			res := (sub2APICheckinExecutor{}).Execute(t.Context(), CheckinSiteSecret{Origin: s.URL, Token: "fixture", ProtocolMode: tc.mode, DetectedProtocol: tc.remembered}, "", Settings{TimeoutSeconds: 2})
+			wantProtocol, wantStatus := "openminds", "success"
+			if tc.legacy {
+				wantProtocol, wantStatus = "xingchi", "already_checked_in"
+			}
+			if res.Status != wantStatus || res.DetectedProtocol != wantProtocol {
+				t.Fatalf("result=%+v calls=%v", res, calls)
+			}
+			want := []string{"GET /claim/api/status", "POST /claim/api/daily"}
+			if tc.legacy {
+				want = []string{"GET /claim/api/status", "GET /api/v1/user/checkin"}
+			} else if tc.name == "auto last" {
+				want = append([]string{"GET /api/v1/user/checkin", "GET /api/v1/check-in/status", "GET /api/checkin/status", "GET /support/api/checkin"}, want...)
+			}
+			if fmt.Sprint(calls) != fmt.Sprint(want) {
+				t.Fatalf("calls=%v want=%v", calls, want)
+			}
+		})
+	}
+	for _, body := range []string{`{}`, `{"available":"1"}`, `null`, `[]`, `{"enabled":true} {}`} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/claim/api/status" {
+				fmt.Fprint(w, body)
+			} else {
+				http.NotFound(w, r)
+			}
+		}))
+		res := (sub2APICheckinExecutor{}).Execute(t.Context(), CheckinSiteSecret{Origin: s.URL, Token: "fixture", ProtocolMode: "auto", DetectedProtocol: "openminds"}, "", Settings{TimeoutSeconds: 2})
+		s.Close()
+		if res.Status != "unsupported" || res.DetectedProtocol != "" {
+			t.Fatalf("stale memory for %s: %+v", body, res)
+		}
+	}
+}
+
+func TestCheckinOpenMindsStatusAndClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name, statusBody, postBody, want, message string
+		getCode, postCode                         int
+		post                                      bool
+		reward                                    *float64
+	}{
+		{name: "paused wins", statusBody: `{"enabled":false,"claimed_today":true,"available":-1}`, want: "failed", message: "openminds_claim_paused"},
+		{name: "claimed zero", statusBody: `{"claimed_today":true,"claimed_amount":0,"available":-1}`, want: "already_checked_in", reward: floatPointer(0)},
+		{name: "claimed negative", statusBody: `{"data":{"claimed_today":true,"claimed_amount":-1}}`, want: "already_checked_in", reward: floatPointer(-1)},
+		{name: "claimed string", statusBody: `{"claimed_today":true,"claimed_amount":"1"}`, want: "already_checked_in"},
+		{name: "claimed overflow", statusBody: `{"claimed_today":true,"claimed_amount":1e309}`, want: "already_checked_in"},
+		{name: "full negative", statusBody: `{"available":-1}`, want: "already_checked_in", message: "openminds_balance_full"},
+		{name: "full threshold", statusBody: `{"available":0.009}`, want: "already_checked_in", message: "openminds_balance_full"},
+		{name: "boundary", statusBody: `{"available":0.01}`, post: true, postBody: `{"amount":2.5}`, want: "success", reward: floatPointer(2.5)},
+		{name: "boundary decimal", statusBody: `{"available":0.010}`, post: true, postBody: `{}`, want: "success"},
+		{name: "partial overflow", statusBody: `{"enabled":true,"available":1e309}`, post: true, postBody: `{"amount":0}`, want: "success", reward: floatPointer(0)},
+		{name: "post no reward alias", post: true, postBody: `{"reward":9}`, want: "success"},
+		{name: "post string amount", post: true, postBody: `{"amount":"1"}`, want: "success"},
+		{name: "post overflow amount", post: true, postBody: `{"amount":1e309}`, want: "success"},
+		{name: "post unauthorized first", post: true, postCode: 401, postBody: `{"error":"already claimed"}`, want: "token_expired"},
+		{name: "conflict HTML", post: true, postCode: 409, postBody: `<html>error</html>`, want: "already_checked_in"},
+		{name: "conflict empty", post: true, postCode: 409, want: "already_checked_in"},
+		{name: "conflict failure", post: true, postCode: 409, postBody: `{"success":false}`, want: "already_checked_in"},
+		{name: "already error", post: true, postBody: `{"error":"already claimed"}`, want: "already_checked_in"},
+		{name: "already text", post: true, postBody: `already claimed`, want: "already_checked_in"},
+		{name: "already JSON string", post: true, postBody: `"already claimed"`, want: "already_checked_in"},
+		{name: "already on 500", post: true, postCode: 500, postBody: `{"message":"already claimed"}`, want: "already_checked_in"},
+		{name: "HTML not a claim", post: true, postBody: `<html>already claimed</html>`, want: "failed"},
+		{name: "foreign nested claim", post: true, postBody: `{"unrelated":{"message":"already claimed"},"error":"denied"}`, want: "failed"},
+		{name: "business false", post: true, postBody: `{"success":false}`, want: "failed"},
+		{name: "ok false", post: true, postBody: `{"ok":false}`, want: "failed"},
+		{name: "code failed", post: true, postBody: `{"code":123}`, want: "failed"},
+		{name: "error string", post: true, postBody: `{"error":"denied"}`, want: "failed"},
+		{name: "error array", post: true, postBody: `{"error":["denied"]}`, want: "failed"},
+		{name: "error object", post: true, postBody: `{"error":{"reason":"denied"}}`, want: "failed"},
+		{name: "error true", post: true, postBody: `{"error":true}`, want: "failed"},
+		{name: "error number", post: true, postBody: `{"error":1}`, want: "failed"},
+		{name: "empty error", post: true, postBody: `{"error":null}`, want: "success"},
+		{name: "false error", post: true, postBody: `{"error":false}`, want: "success"},
+		{name: "zero error", post: true, postBody: `{"error":0}`, want: "success"},
+		{name: "empty collection error", post: true, postBody: `{"error":[]}`, want: "success"},
+		{name: "nonobject", post: true, postBody: `[]`, want: "failed"},
+		{name: "post 500", post: true, postCode: 500, postBody: `{}`, want: "failed"},
+		{name: "manual 404", getCode: 404, want: "unsupported"},
+		{name: "manual shape", statusBody: `{"available":"0.001"}`, want: "failed"},
+		{name: "manual nonJSON", statusBody: `<html>fallback</html>`, want: "failed"},
+		{name: "GET failure", getCode: 500, statusBody: `{"message":"upstream-private"}`, want: "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			posts := 0
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer upstream-private" {
+					t.Error("wrong web token")
+				}
+				if r.URL.Path == "/claim/api/status" {
+					code := tc.getCode
+					if code == 0 {
+						code = 200
+					}
+					w.WriteHeader(code)
+					body := tc.statusBody
+					if body == "" {
+						body = `{"enabled":true}`
+					}
+					fmt.Fprint(w, body)
+					return
+				}
+				if r.URL.Path != "/claim/api/daily" {
+					http.NotFound(w, r)
+					return
+				}
+				posts++
+				if r.Method != "POST" {
+					t.Error("claim method")
+				}
+				code := tc.postCode
+				if code == 0 {
+					code = 200
+				}
+				w.WriteHeader(code)
+				fmt.Fprint(w, tc.postBody)
+			}))
+			defer s.Close()
+			res := (sub2APICheckinExecutor{}).Execute(t.Context(), CheckinSiteSecret{Origin: s.URL, Token: "upstream-private", ProtocolMode: "openminds"}, "", Settings{TimeoutSeconds: 2})
+			if res.Status != tc.want || (posts == 1) != tc.post || posts > 1 {
+				t.Fatalf("result=%+v posts=%d want=%s/%v", res, posts, tc.want, tc.post)
+			}
+			if tc.message != "" && res.Message != tc.message {
+				t.Fatalf("message=%q want=%q", res.Message, tc.message)
+			}
+			if (res.Reward == nil) != (tc.reward == nil) || (res.Reward != nil && *res.Reward != *tc.reward) {
+				t.Fatalf("reward=%v want=%v", res.Reward, tc.reward)
+			}
+			if res.Reward != nil && res.Unit != "USD" {
+				t.Fatalf("unit=%q", res.Unit)
+			}
+			if strings.Contains(res.Message+res.Error, "upstream-private") {
+				t.Fatal("credential leaked")
+			}
+		})
+	}
+}
+
+func TestCheckinOpenMindsRefreshAndRedirect(t *testing.T) {
+	for _, method := range []string{"GET", "POST"} {
+		t.Run(method, func(t *testing.T) {
+			var refresh, requests atomic.Int32
+			var storage *store
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					refresh.Add(1)
+					fmt.Fprint(w, `{"code":0,"data":{"access_token":"new","refresh_token":"rotated"}}`)
+					return
+				}
+				requests.Add(1)
+				if r.Method == method && r.Header.Get("Authorization") == "Bearer old" {
+					w.WriteHeader(401)
+					return
+				}
+				if r.Header.Get("Authorization") == "Bearer new" {
+					saved, _, err := storage.webCredentialsByOrigin(r.Context(), "http://"+r.Host)
+					if err != nil || saved.token != "new" || saved.refreshToken != "rotated" {
+						t.Error("retry before persistence")
+					}
+				}
+				if r.Method == "GET" {
+					fmt.Fprint(w, `{"enabled":true}`)
+				} else {
+					fmt.Fprint(w, `{"amount":0}`)
+				}
+			}))
+			defer s.Close()
+			exec, site, storeFixture := credentialCheckinFixture(t, CheckinSiteSecret{Origin: s.URL, Token: "old", RefreshToken: "refresh", ProtocolMode: "openminds"})
+			storage = storeFixture
+			res := exec.Execute(t.Context(), site, "", Settings{TimeoutSeconds: 2})
+			if res.Status != "success" || refresh.Load() != 1 || requests.Load() != 3 {
+				t.Fatalf("res=%+v refresh=%d requests=%d", res, refresh.Load(), requests.Load())
+			}
+		})
+	}
+	t.Run("cross origin", func(t *testing.T) {
+		var calls atomic.Int32
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); fmt.Fprint(w, `{"enabled":true}`) }))
+		defer target.Close()
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL+r.URL.Path, 307) }))
+		defer s.Close()
+		res := (sub2APICheckinExecutor{}).Execute(t.Context(), CheckinSiteSecret{Origin: s.URL, Token: "private", ProtocolMode: "openminds"}, "", Settings{TimeoutSeconds: 2})
+		if calls.Load() != 0 || res.Status != "failed" {
+			t.Fatalf("cross-origin calls=%d res=%+v", calls.Load(), res)
+		}
+	})
+	for _, code := range []int{401, 409} {
+		t.Run(fmt.Sprint("truncated", code), func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" {
+					fmt.Fprint(w, `{"enabled":true}`)
+					return
+				}
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(code)
+				fmt.Fprint(w, "x")
+			}))
+			defer s.Close()
+			res := (sub2APICheckinExecutor{}).Execute(t.Context(), CheckinSiteSecret{Origin: s.URL, Token: "private", ProtocolMode: "openminds"}, "", Settings{TimeoutSeconds: 2})
+			want := "already_checked_in"
+			if code == 401 {
+				want = "token_expired"
+			}
+			if res.Status != want {
+				t.Fatalf("res=%+v", res)
+			}
+		})
+	}
+}
 
 // 删除刷新或先重试后落盘，均应使这些真实 HTTP 流程断言失败。
 func TestCheckinRefreshFlow(t *testing.T) {
@@ -30,8 +298,8 @@ func TestCheckinRefreshFlow(t *testing.T) {
 		{"second401", "old-access", "GET", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var refreshCalls, getCalls, postCalls, persistCalls atomic.Int32
-			var persisted atomic.Bool
+			var refreshCalls, getCalls, postCalls atomic.Int32
+			var storage *store
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/auth/refresh" {
 					refreshCalls.Add(1)
@@ -57,7 +325,12 @@ func TestCheckinRefreshFlow(t *testing.T) {
 					postCalls.Add(1)
 				}
 				if r.Header.Get("Authorization") == "Bearer new-access" {
-					if !persisted.Load() {
+					saved, _, err := storage.webCredentialsByOrigin(r.Context(), "http://"+r.Host)
+					wantRefresh := "old-refresh"
+					if tc.rotate {
+						wantRefresh = "new-refresh"
+					}
+					if err != nil || saved.token != "new-access" || saved.refreshToken != wantRefresh {
 						t.Error("retry occurred before durable save")
 					}
 					if tc.retryUnauthorized {
@@ -78,25 +351,22 @@ func TestCheckinRefreshFlow(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			exec := sub2APICheckinExecutor{persistTokens: func(ctx context.Context, id, a, r string) error {
-				persistCalls.Add(1)
-				wantR := "old-refresh"
-				if tc.rotate {
-					wantR = "new-refresh"
-				}
-				if id != "site" || a != "new-access" || r != wantR {
-					t.Error("wrong persisted credentials")
-				}
-				persisted.Store(true)
-				return nil
-			}}
-			res := exec.Execute(context.Background(), CheckinSiteSecret{ID: "site", Origin: server.URL, Token: tc.initial, RefreshToken: "old-refresh", ProtocolMode: "auto"}, "", Settings{TimeoutSeconds: 3, RetryCount: 3})
+			exec, site, storeFixture := credentialCheckinFixture(t, CheckinSiteSecret{Origin: server.URL, Token: tc.initial, RefreshToken: "old-refresh", ProtocolMode: "auto"})
+			storage = storeFixture
+			if _, err := storage.db.Exec(`CREATE TABLE rotation_audit(n INTEGER); INSERT INTO rotation_audit VALUES(0); CREATE TRIGGER audit_rotation AFTER UPDATE OF token_cipher ON checkin_sites BEGIN UPDATE rotation_audit SET n=n+1; END;`); err != nil {
+				t.Fatal(err)
+			}
+			res := exec.Execute(context.Background(), site, "", Settings{TimeoutSeconds: 3, RetryCount: 3})
+			var persistCalls int
+			if err := storage.db.QueryRow(`SELECT n FROM rotation_audit`).Scan(&persistCalls); err != nil {
+				t.Fatal(err)
+			}
 			want := "success"
 			if tc.retryUnauthorized {
 				want = "token_expired"
 			}
-			if res.Status != want || refreshCalls.Load() != 1 || persistCalls.Load() != 1 {
-				t.Fatalf("result=%+v refresh=%d persist=%d", res, refreshCalls.Load(), persistCalls.Load())
+			if res.Status != want || refreshCalls.Load() != 1 || persistCalls != 1 {
+				t.Fatalf("result=%+v refresh=%d persist=%d", res, refreshCalls.Load(), persistCalls)
 			}
 			if tc.unauthorized == "POST" && (getCalls.Load() != 1 || postCalls.Load() != 2) {
 				t.Fatal("POST retry restarted protocol detection")
@@ -126,8 +396,8 @@ func TestCheckinRefreshFlow(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-		exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { return nil }}
-		res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: server.URL, Token: "old", RefreshToken: "refresh", ProtocolMode: "auto", DetectedProtocol: "chat"}, "", Settings{TimeoutSeconds: 3})
+		exec, site, _ := credentialCheckinFixture(t, CheckinSiteSecret{Origin: server.URL, Token: "old", RefreshToken: "refresh", ProtocolMode: "auto", DetectedProtocol: "chat"})
+		res := exec.Execute(context.Background(), site, "", Settings{TimeoutSeconds: 3})
 		want := "GET /api/checkin/status,GET /api/v1/user/checkin,POST /api/v1/auth/refresh,GET /api/v1/user/checkin,POST /api/v1/user/checkin"
 		if res.Status != "success" || strings.Join(paths, ",") != want {
 			t.Fatalf("result=%+v paths=%v", res, paths)
@@ -143,8 +413,8 @@ func TestCheckinRefreshFlow(t *testing.T) {
 				w.WriteHeader(status)
 				fmt.Fprint(w, `{"code":1,"message":"business failure"}`)
 			}))
-			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { return nil }}
-			exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, Token: "a", RefreshToken: "r", ProtocolMode: "xingchi"}, "", Settings{TimeoutSeconds: 3})
+			exec, site, _ := credentialCheckinFixture(t, CheckinSiteSecret{Origin: s.URL, Token: "a", RefreshToken: "r", ProtocolMode: "xingchi"})
+			exec.Execute(context.Background(), site, "", Settings{TimeoutSeconds: 3})
 			s.Close()
 			if calls.Load() != 0 {
 				t.Fatal("non401 triggered refresh")
@@ -179,8 +449,16 @@ func TestCheckinRefreshFailures(t *testing.T) {
 				}
 			}))
 			defer s.Close()
-			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { t.Error("invalid response persisted"); return nil }}
-			res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, RefreshToken: "original-refresh"}, "", Settings{TimeoutSeconds: 3})
+			exec, site, storage := credentialCheckinFixture(t, CheckinSiteSecret{Origin: s.URL, RefreshToken: "original-refresh"})
+			before, _, err := storage.webCredentialsByOrigin(t.Context(), s.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := exec.Execute(context.Background(), site, "", Settings{TimeoutSeconds: 3})
+			after, _, err := storage.webCredentialsByOrigin(t.Context(), s.URL)
+			if err != nil || !sameWebCredentials(before, after) {
+				t.Fatal("invalid response persisted")
+			}
 			const rejected = "checkin_refresh_token_rejected"
 			if (res.Error == rejected) != tc.expired {
 				t.Errorf("error = %q; want rejection code only for refresh HTTP 400/401", res.Error)
@@ -284,8 +562,8 @@ func TestCheckinRefreshRedactionAndRedirect(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"code": 0, field: strings.Join(parts, " ")})
 			}))
 			defer s.Close()
-			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { return nil }}
-			res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, Token: secrets[0], RefreshToken: secrets[1]}, "", Settings{TimeoutSeconds: 3, GlobalProxy: "http://user:proxy-password@proxy.test"})
+			exec, site, _ := credentialCheckinFixture(t, CheckinSiteSecret{Origin: s.URL, Token: secrets[0], RefreshToken: secrets[1]})
+			res := exec.Execute(context.Background(), site, "", Settings{TimeoutSeconds: 3, GlobalProxy: "http://user:proxy-password@proxy.test"})
 			all := res.Message + res.Unit + res.Error
 			for _, secret := range append(append([]string{}, secrets...), "proxy-password") {
 				if strings.Contains(all, secret) || strings.Contains(all, url.QueryEscape(secret)) {
@@ -305,7 +583,7 @@ func TestCheckinRefreshPersistenceFailure(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var refreshCalls, checkinCalls atomic.Int32
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/auth/refresh" {
 					refreshCalls.Add(1)
 					fmt.Fprint(w, `{"code":0,"data":{"access_token":"new"}}`)
@@ -313,30 +591,66 @@ func TestCheckinRefreshPersistenceFailure(t *testing.T) {
 					checkinCalls.Add(1)
 				}
 			}))
-			defer s.Close()
-			exec := sub2APICheckinExecutor{}
-			if mode != "missing" {
-				exec.persistTokens = func(persistCtx context.Context, _, a, r string) error {
-					if mode == "failed" {
-						return errors.New("fixture database error")
-					}
-					cancel()
-					if persistCtx.Err() != nil || a != "new" || r != "refresh" {
-						t.Error("persistence context canceled or credentials lost")
-					}
-					return nil
+			defer server.Close()
+			exec, site, storage := credentialCheckinFixture(t, CheckinSiteSecret{Origin: server.URL, RefreshToken: "refresh"})
+			if mode == "missing" {
+				exec.credentials = nil
+			}
+			if mode == "failed" {
+				if _, err := storage.db.Exec(`CREATE TRIGGER reject_rotation BEFORE UPDATE OF token_cipher ON checkin_sites BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+					t.Fatal(err)
 				}
 			}
-			res := exec.Execute(ctx, CheckinSiteSecret{Origin: s.URL, RefreshToken: "refresh"}, "", Settings{TimeoutSeconds: 3})
-			wantCalls := int32(1)
-			if mode == "missing" {
-				wantCalls = 0
+			if mode == "cancel-after-refresh" {
+				before, _, err := storage.webCredentialsByOrigin(t.Context(), server.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client := server.Client()
+				transport := client.Transport
+				client.Transport = credentialTestTransport(func(req *http.Request) (*http.Response, error) {
+					response, err := transport.RoundTrip(req)
+					if err == nil {
+						response.Body = &credentialCancelBody{ReadCloser: response.Body, cancel: cancel}
+					}
+					return response, err
+				})
+				saved, err := exec.credentials.refresh(ctx, client, before, webRefreshCheckin)
+				if err != nil || saved.token != "new" || saved.refreshToken != "refresh" || ctx.Err() == nil {
+					t.Fatalf("cancelled persistence: saved token=%v err=%v", saved.token == "new", err)
+				}
+				if refreshCalls.Load() != 1 || checkinCalls.Load() != 0 {
+					t.Fatal("unexpected cancellation flow")
+				}
+				return
 			}
-			if res.Status != "failed" || refreshCalls.Load() != wantCalls || checkinCalls.Load() != 0 {
-				t.Fatalf("result=%+v refresh=%d checkin=%d", res, refreshCalls.Load(), checkinCalls.Load())
+			res := exec.Execute(ctx, site, "", Settings{TimeoutSeconds: 3})
+			want := int32(1)
+			if mode == "missing" {
+				want = 0
+			}
+			if res.Status != "failed" || refreshCalls.Load() != want || checkinCalls.Load() != 0 {
+				t.Fatalf("res=%+v refresh=%d checkin=%d", res, refreshCalls.Load(), checkinCalls.Load())
 			}
 		})
 	}
+}
+
+type credentialTestTransport func(*http.Request) (*http.Response, error)
+
+func (f credentialTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type credentialCancelBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *credentialCancelBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.cancel()
+	}
+	return n, err
 }
 
 func TestCheckinAutoDetectsThreeProtocolsAndReusesMemory(t *testing.T) {

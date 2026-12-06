@@ -9,6 +9,37 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const indexHTMLPath = path.join(__dirname, 'index.html');
 
+test('web balance renders signed amounts in monitor and history', () => {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  const source = name => html.match(new RegExp(`^    function ${name}\\(.*?^    \\}`, 'ms'))[0];
+  const constants = html.slice(html.indexOf('    const escapeHTML ='), html.indexOf('    const fieldLabel ='));
+  const known = html.match(/^    const KNOWN_DETAILS = .*;$/m)[0];
+  const functions = ['snapshotDetails', 'snapshotDetailsHTML', 'modeLabel', 'balanceView', 'historyPanelHTML', 'historyDetailHTML', 'billingHTML', 'extractSnapshotNumericRemaining', 'siteBalanceSummary'];
+  const page = vm.compileFunction(`
+    const language='en'; const SOURCES=[];
+    const t = key => key;
+    ${constants}
+    ${known}
+    ${functions.map(source).join('\n')}
+    let historyLoading=false, historyError='', historyIndex=0, historyItems=[];
+    return {balanceView, snapshotDetailsHTML, siteBalanceSummary,
+      history: snapshot => {historyItems=[snapshot];return historyPanelHTML({name:'Fixture'});}};
+  `)();
+  for (const amount of [0, -1, -2.5]) {
+    const snapshot = {success:true,mode:'web_balance',remaining:amount,unlimited:false,unit:'USD'};
+    assert.equal(page.balanceView(snapshot).text, `${amount} USD`);
+    const group = page.siteBalanceSummary({members:[{latest:{success:false,error:'failure'}},{latest:snapshot}]});
+    assert.equal(page.balanceView(group.snapshot).text, `${amount} USD`);
+    const details = page.snapshotDetailsHTML(snapshot);
+    assert.ok(details.includes(`${amount} USD`), 'current detail must show signed wallet amount');
+    assert.ok(!details.includes('section.billing') && !details.includes('section.dailyUsage'));
+    assert.ok(page.history(snapshot).includes(`${amount} USD`), 'history list/detail must show signed amount');
+  }
+  for (const mode of ['legacy','unrestricted']) {
+    assert.equal(page.balanceView({success:true,mode,remaining:-1,unlimited:true}).text, 'common.unlimited');
+  }
+});
+
 function loadHelpersFromHTML() {
   const html = fs.readFileSync(indexHTMLPath, 'utf8');
   const startMarker = '// @provider-name-helpers:start';

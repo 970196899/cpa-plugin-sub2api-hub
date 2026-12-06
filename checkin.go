@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -22,7 +24,124 @@ type checkinExecutor interface {
 }
 
 type sub2APICheckinExecutor struct {
-	persistTokens func(context.Context, string, string, string) error
+	credentials *webCredentialCoordinator
+}
+
+type webCredentials struct {
+	siteID, origin, token, refreshToken string
+	tokenCipher, refreshCipher          []byte
+}
+
+type webRefreshUse uint8
+
+const (
+	webRefreshCheckin webRefreshUse = iota
+	webRefreshBalance
+)
+
+type webRefreshFlight struct {
+	done chan struct{}
+	err  error
+}
+
+type webCredentialCoordinator struct {
+	storage *store
+	mu      sync.Mutex
+	flights map[string]*webRefreshFlight
+}
+
+func newWebCredentialCoordinator(storage *store) *webCredentialCoordinator {
+	return &webCredentialCoordinator{storage: storage, flights: make(map[string]*webRefreshFlight)}
+}
+
+func sameWebCredentials(a, b webCredentials) bool {
+	return a.siteID == b.siteID && a.origin == b.origin && bytes.Equal(a.tokenCipher, b.tokenCipher) && bytes.Equal(a.refreshCipher, b.refreshCipher)
+}
+
+func (c *webCredentialCoordinator) reread(ctx context.Context, before webCredentials) (webCredentials, error) {
+	current, found, err := c.storage.webCredentialsByOrigin(ctx, before.origin)
+	if err != nil || !found || current.siteID != before.siteID {
+		return webCredentials{}, &checkinRefreshFailure{message: "web credentials are unavailable"}
+	}
+	return current, nil
+}
+
+func reuseWebCredentials(current, before webCredentials) (webCredentials, error) {
+	if current.token != "" && !bytes.Equal(current.tokenCipher, before.tokenCipher) {
+		return current, nil
+	}
+	return webCredentials{}, &checkinRefreshFailure{message: "web credentials changed; retry with the saved credentials"}
+}
+
+func (c *webCredentialCoordinator) refresh(ctx context.Context, client *http.Client, before webCredentials, use webRefreshUse) (webCredentials, error) {
+	if err := ctx.Err(); err != nil {
+		return webCredentials{}, err
+	}
+	c.mu.Lock()
+	if flight := c.flights[before.origin]; flight != nil {
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return webCredentials{}, ctx.Err()
+		case <-flight.done:
+		}
+		current, err := c.reread(ctx, before)
+		if err != nil {
+			return webCredentials{}, err
+		}
+		if !sameWebCredentials(current, before) {
+			return reuseWebCredentials(current, before)
+		}
+		if flight.err != nil {
+			return webCredentials{}, flight.err
+		}
+		return reuseWebCredentials(current, before)
+	}
+	flight := &webRefreshFlight{done: make(chan struct{})}
+	c.flights[before.origin] = flight
+	c.mu.Unlock()
+	current, err := c.rotate(ctx, client, before, use)
+	c.mu.Lock()
+	flight.err = err
+	delete(c.flights, before.origin)
+	close(flight.done)
+	c.mu.Unlock()
+	return current, err
+}
+
+func (c *webCredentialCoordinator) rotate(ctx context.Context, client *http.Client, before webCredentials, use webRefreshUse) (webCredentials, error) {
+	current, err := c.reread(ctx, before)
+	if err != nil {
+		return webCredentials{}, err
+	}
+	if !sameWebCredentials(current, before) {
+		return reuseWebCredentials(current, before)
+	}
+	if current.refreshToken == "" {
+		return webCredentials{}, &checkinRefreshFailure{expired: true, message: "web login token expired; update the saved credentials"}
+	}
+	token, refresh, expired, err := refreshCheckinTokens(ctx, client, current.origin, current.refreshToken)
+	if err != nil {
+		message := "check-in token refresh: " + safeCheckinError(ctx, err)
+		if expired {
+			message = "checkin_refresh_token_rejected"
+		}
+		return webCredentials{}, &checkinRefreshFailure{expired: expired, message: message}
+	}
+	// 已轮换的服务端令牌先独立持久化，再观察网络请求的取消。
+	persistCtx := context.WithoutCancel(ctx)
+	applied, err := c.storage.persistCheckinTokens(persistCtx, current, token, refresh, use)
+	if err != nil {
+		return webCredentials{}, &checkinRefreshFailure{message: "failed to persist refreshed check-in tokens"}
+	}
+	saved, err := c.reread(persistCtx, current)
+	if err != nil {
+		return webCredentials{}, err
+	}
+	if !applied || !sameWebCredentials(saved, current) {
+		return reuseWebCredentials(saved, current)
+	}
+	return webCredentials{}, &checkinRefreshFailure{message: "web credentials changed; retry with the saved credentials"}
 }
 
 type checkinRefreshFailure struct {
@@ -71,6 +190,11 @@ var checkinProtocolSpecs = map[string]checkinProtocolSpec{
 		statusPath:  "/support/api/checkin",
 		checkinPath: "/support/api/checkin",
 	},
+	checkinProtocolOpenMinds: {
+		name:        checkinProtocolOpenMinds,
+		statusPath:  "/claim/api/status",
+		checkinPath: "/claim/api/daily",
+	},
 }
 
 var checkinProtocolOrder = []string{
@@ -78,6 +202,7 @@ var checkinProtocolOrder = []string{
 	checkinProtocolQingxiang,
 	checkinProtocolChat,
 	checkinProtocolZZ,
+	checkinProtocolOpenMinds,
 }
 
 var urlCredentialsPattern = regexp.MustCompile(`(?i)\b(?:https?|socks5h?)://[^\s/@:]+:[^\s/@]+@`)
@@ -122,7 +247,7 @@ func normalizeSiteOrigin(raw string) (string, error) {
 
 func isValidCheckinProtocolMode(mode string) bool {
 	switch mode {
-	case checkinProtocolAuto, checkinProtocolXingchi, checkinProtocolQingxiang, checkinProtocolChat, checkinProtocolZZ:
+	case checkinProtocolAuto, checkinProtocolXingchi, checkinProtocolQingxiang, checkinProtocolChat, checkinProtocolZZ, checkinProtocolOpenMinds:
 		return true
 	default:
 		return false
@@ -144,6 +269,21 @@ func (e sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSec
 		SiteID:           site.ID,
 		DetectedProtocol: detected,
 		ObservedAt:       observedAt,
+	}
+	var credentialVersion webCredentials
+	if e.credentials != nil {
+		origin, err := normalizeSiteOrigin(site.Origin)
+		if err != nil {
+			res.Status, res.Error = checkinStatusFailed, "web credentials are unavailable"
+			return res
+		}
+		current, found, err := e.credentials.storage.webCredentialsByOrigin(ctx, origin)
+		if err != nil || !found || current.siteID != site.ID {
+			res.Status, res.Error = checkinStatusFailed, "web credentials are unavailable"
+			return res
+		}
+		credentialVersion = current
+		site.Token, site.RefreshToken = current.token, current.refreshToken
 	}
 	token := strings.TrimSpace(site.Token)
 	refreshToken := strings.TrimSpace(site.RefreshToken)
@@ -174,32 +314,26 @@ func (e sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSec
 	usedRefresh := false
 	refresh := func() error {
 		usedRefresh = true
-		if e.persistTokens == nil {
+		if e.credentials == nil {
 			return &checkinRefreshFailure{message: "check-in token refresh persistence is unavailable"}
 		}
-		nextToken, nextRefresh, expired, err := refreshCheckinTokens(ctx, client, origin, refreshToken)
+		next, err := e.credentials.refresh(ctx, client, credentialVersion, webRefreshCheckin)
 		if err != nil {
-			message := "check-in token refresh: " + safeCheckinError(ctx, err)
-			if expired {
-				message = "checkin_refresh_token_rejected"
-			}
-			return &checkinRefreshFailure{expired: expired, message: message}
+			return err
 		}
-		secrets = append(secrets, nextToken, nextRefresh)
-		// 服务端可能已作废旧刷新令牌；取消签到也必须先完成本地提交。
-		if err := e.persistTokens(context.WithoutCancel(ctx), site.ID, nextToken, nextRefresh); err != nil {
-			return &checkinRefreshFailure{message: "failed to persist refreshed check-in tokens"}
-		}
-		token, refreshToken = nextToken, nextRefresh
+		secrets = append(secrets, next.token, next.refreshToken)
+		credentialVersion = next
+		token, refreshToken = next.token, next.refreshToken
 		return nil
 	}
+	requestClient := client
 	request := func(method, rawURL string) (int, []byte, error) {
-		code, body, err := doCheckinRequest(ctx, client, method, rawURL, token)
+		code, body, err := doCheckinRequest(ctx, requestClient, method, rawURL, token)
 		if code == http.StatusUnauthorized && !usedRefresh && refreshToken != "" {
 			if errRefresh := refresh(); errRefresh != nil {
 				return 0, nil, errRefresh
 			}
-			return doCheckinRequest(ctx, client, method, rawURL, token)
+			return doCheckinRequest(ctx, requestClient, method, rawURL, token)
 		}
 		return code, body, err
 	}
@@ -220,7 +354,46 @@ func (e sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSec
 		found           bool
 	)
 	for _, spec := range candidates {
+		requestClient = client
+		if spec.name == checkinProtocolOpenMinds {
+			requestClient = originOnlyWebClient(client, origin)
+		}
 		statusCode, body, errReq := request(http.MethodGet, origin+spec.statusPath)
+		if spec.name == checkinProtocolOpenMinds {
+			obj, isObj := parseNumberJSONObject(body)
+			parsed := parseOpenMindsStatus(obj)
+			if statusCode == http.StatusNotFound || (errReq == nil && statusCode >= 200 && statusCode < 300 && (!isObj || !parsed.valid())) {
+				if res.DetectedProtocol == spec.name {
+					res.DetectedProtocol = ""
+				}
+				if autoMode {
+					continue
+				}
+				res.Protocol = spec.name
+				res.Status, res.Error = checkinStatusFailed, "check-in endpoint returned unrecognized response"
+				if statusCode == http.StatusNotFound {
+					res.Status, res.Error = checkinStatusUnsupported, "site does not support this check-in protocol (HTTP 404)"
+				}
+				return res
+			}
+			res.Protocol = spec.name
+			if statusCode == http.StatusUnauthorized {
+				res.Status, res.Error = checkinStatusTokenExpired, "check-in token expired (HTTP 401)"
+				return res
+			}
+			if errReq != nil {
+				applyCheckinRequestFailure(&res, ctx, errReq)
+				return res
+			}
+			if statusCode < 200 || statusCode >= 300 {
+				res.Status, res.Error = checkinStatusFailed, fmt.Sprintf("check-in endpoint returned HTTP %d", statusCode)
+				return res
+			}
+			res.DetectedProtocol = spec.name
+			return executeOpenMindsClaim(ctx, res, obj, parsed, request, origin+spec.checkinPath, func(value string) string {
+				return sanitizeCheckinText(value, token, proxyURL, maxCheckinMessageLength, secrets...)
+			})
+		}
 		if errReq != nil {
 			applyCheckinRequestFailure(&res, ctx, errReq)
 			return res
@@ -448,6 +621,187 @@ func (e sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSec
 		message = "check-in succeeded"
 	}
 	res.Message = message
+	return res
+}
+
+func originOnlyWebClient(client *http.Client, origin string) *http.Client {
+	copy := *client
+	copy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		other, err := normalizeSiteOrigin(req.URL.String())
+		if err != nil || other != origin {
+			return http.ErrUseLastResponse
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	return &copy
+}
+
+func parseNumberJSONObject(body []byte) (map[string]any, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var obj map[string]any
+	if err := decoder.Decode(&obj); err != nil || obj == nil {
+		return nil, false
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return obj, true
+}
+
+func finiteJSONNumber(value any) (float64, bool) {
+	number, ok := value.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	v, err := number.Float64()
+	return v, err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+type openMindsStatus struct {
+	enabled, hasEnabled, claimed, hasClaimed bool
+	available                                float64
+	hasAvailable                             bool
+}
+
+func (s openMindsStatus) valid() bool { return s.hasEnabled || s.hasClaimed || s.hasAvailable }
+
+func parseOpenMindsStatus(obj map[string]any) openMindsStatus {
+	var s openMindsStatus
+	for _, m := range unwrapCheckinObjects(obj) {
+		if !s.hasEnabled {
+			s.enabled, s.hasEnabled = m["enabled"].(bool)
+		}
+		if !s.hasClaimed {
+			s.claimed, s.hasClaimed = m["claimed_today"].(bool)
+		}
+		if !s.hasAvailable {
+			s.available, s.hasAvailable = finiteJSONNumber(m["available"])
+		}
+	}
+	return s
+}
+
+func openMindsReward(obj map[string]any, key string) *float64 {
+	for _, m := range unwrapCheckinObjects(obj) {
+		if value, ok := finiteJSONNumber(m[key]); ok {
+			return &value
+		}
+	}
+	return nil
+}
+
+func openMindsAlreadyClaimed(obj map[string]any, body []byte) bool {
+	if obj != nil {
+		return isAlreadyClaimedPayload(obj)
+	}
+	text := strings.TrimSpace(string(body))
+	if text == "" {
+		return false
+	}
+	if text[0] == '"' {
+		var message string
+		return json.Unmarshal(body, &message) == nil && containsAlreadyClaimedText(message)
+	}
+	return !strings.ContainsAny(text, "<>{}[]") && containsAlreadyClaimedText(text)
+}
+
+func openMindsBusinessFailure(obj map[string]any) bool {
+	for _, m := range unwrapCheckinObjects(obj) {
+		for _, key := range []string{"success", "ok"} {
+			value := m[key]
+			if number, ok := value.(json.Number); ok {
+				value, _ = number.Float64()
+			}
+			if b, known := asBoolValue(value); known && !b {
+				return true
+			}
+		}
+		if raw, exists := m["code"]; exists {
+			if number, ok := raw.(json.Number); ok {
+				value, valid := finiteJSONNumber(number)
+				if !valid || (value != 0 && value != 200) {
+					return true
+				}
+			} else if isCheckinBusinessFailure(map[string]any{"code": raw}) {
+				return true
+			}
+		}
+		switch value := m["error"].(type) {
+		case string:
+			if strings.TrimSpace(value) != "" {
+				return true
+			}
+		case map[string]any:
+			if len(value) > 0 {
+				return true
+			}
+		case []any:
+			if len(value) > 0 {
+				return true
+			}
+		case bool:
+			if value {
+				return true
+			}
+		case json.Number:
+			if n, valid := finiteJSONNumber(value); !valid || n != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func executeOpenMindsClaim(ctx context.Context, res CheckinResult, obj map[string]any, status openMindsStatus, request func(string, string) (int, []byte, error), endpoint string, sanitize func(string) string) CheckinResult {
+	if status.hasEnabled && !status.enabled {
+		res.Status, res.Message = checkinStatusFailed, "openminds_claim_paused"
+		return res
+	}
+	if status.hasClaimed && status.claimed {
+		res.Status, res.Message, res.Reward = checkinStatusAlreadyCheckedIn, "already checked in today", openMindsReward(obj, "claimed_amount")
+		if res.Reward != nil {
+			res.Unit = "USD"
+		}
+		return res
+	}
+	if status.hasAvailable && status.available < 0.01 {
+		res.Status, res.Message = checkinStatusAlreadyCheckedIn, "openminds_balance_full"
+		return res
+	}
+	code, body, err := request(http.MethodPost, endpoint)
+	if code == http.StatusUnauthorized {
+		res.Status, res.Error = checkinStatusTokenExpired, "check-in token expired (HTTP 401)"
+		return res
+	}
+	post, isObj := parseNumberJSONObject(body)
+	if code == http.StatusConflict || (err == nil && openMindsAlreadyClaimed(post, body)) {
+		res.Status, res.Message = checkinStatusAlreadyCheckedIn, "already checked in today"
+		return res
+	}
+	if err != nil {
+		applyCheckinRequestFailure(&res, ctx, err)
+		return res
+	}
+	if code < 200 || code >= 300 || !isObj || openMindsBusinessFailure(post) {
+		res.Status, res.Error = checkinStatusFailed, "check-in claim failed"
+		return res
+	}
+	res.Status, res.Reward, res.Unit, res.Message = checkinStatusSuccess, openMindsReward(post, "amount"), "USD", "check-in succeeded"
+	for _, m := range unwrapCheckinObjects(post) {
+		for _, key := range []string{"message", "msg", "detail"} {
+			if value, ok := m[key].(string); ok && strings.TrimSpace(value) != "" {
+				res.Message = sanitize(value)
+				return res
+			}
+		}
+	}
 	return res
 }
 

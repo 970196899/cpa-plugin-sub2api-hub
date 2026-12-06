@@ -1523,6 +1523,17 @@ FROM checkin_sites WHERE id = ?`, siteID).Scan(
 			lastMessage = ""
 		}
 	}
+	// 显式清空空访问令牌也须使在途旧轮换的版本失效。
+	if update.Token != nil && strings.TrimSpace(*update.Token) == "" && update.RefreshToken == nil && len(refreshTokenCipher) > 0 {
+		plain, err := s.cipher.decrypt(refreshTokenCipher, siteAAD(siteID, "checkin-refresh-token"))
+		if err != nil {
+			return CheckinSiteView{}, err
+		}
+		refreshTokenCipher, err = s.cipher.encrypt(plain, siteAAD(siteID, "checkin-refresh-token"))
+		if err != nil {
+			return CheckinSiteView{}, err
+		}
+	}
 	now := time.Now().UTC().Format(timeFormat)
 	if _, errUpd := tx.ExecContext(ctx, `
 UPDATE checkin_sites
@@ -1548,33 +1559,53 @@ WHERE id = ?`,
 }
 
 // 轮换与签到结果分开提交，后续签到或日志失败不能回滚新凭证。
-func (s *store) persistCheckinTokens(ctx context.Context, siteID, token, refreshToken string) error {
-	tokenCipher, err := s.cipher.encrypt(token, siteAAD(siteID, "checkin-token"))
+func (s *store) persistCheckinTokens(ctx context.Context, before webCredentials, token, refreshToken string, use webRefreshUse) (bool, error) {
+	tokenCipher, err := s.cipher.encrypt(token, siteAAD(before.siteID, "checkin-token"))
 	if err != nil {
-		return fmt.Errorf("encrypt check-in token: %w", err)
+		return false, fmt.Errorf("encrypt check-in token: %w", err)
 	}
 	var refreshCipher []byte
 	if refreshToken != "" {
-		refreshCipher, err = s.cipher.encrypt(refreshToken, siteAAD(siteID, "checkin-refresh-token"))
+		refreshCipher, err = s.cipher.encrypt(refreshToken, siteAAD(before.siteID, "checkin-refresh-token"))
 		if err != nil {
-			return fmt.Errorf("encrypt check-in refresh token: %w", err)
+			return false, fmt.Errorf("encrypt check-in refresh token: %w", err)
 		}
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE checkin_sites SET token_cipher=?, token_fingerprint=?, refresh_token_cipher=?, refresh_token_fingerprint=?,
-last_status=CASE WHEN last_status='token_expired' THEN '' ELSE last_status END,
-last_message=CASE WHEN last_status='token_expired' THEN '' ELSE last_message END, updated_at=? WHERE id=?`,
-		nullableBytes(tokenCipher), s.cipher.fingerprint(token), nullableBytes(refreshCipher), s.cipher.fingerprint(refreshToken), time.Now().UTC().Format(timeFormat), siteID)
+last_message=CASE WHEN ? AND last_status='token_expired' THEN '' ELSE last_message END,
+last_status=CASE WHEN ? AND last_status='token_expired' THEN '' ELSE last_status END, updated_at=?
+WHERE id=? AND origin=? AND token_cipher IS ? AND refresh_token_cipher IS ?`,
+		nullableBytes(tokenCipher), s.cipher.fingerprint(token), nullableBytes(refreshCipher), s.cipher.fingerprint(refreshToken),
+		use == webRefreshCheckin, use == webRefreshCheckin, time.Now().UTC().Format(timeFormat), before.siteID, before.origin, nullableBytes(before.tokenCipher), nullableBytes(before.refreshCipher))
 	if err != nil {
-		return fmt.Errorf("persist check-in tokens: %w", err)
+		return false, fmt.Errorf("persist check-in tokens: %w", err)
 	}
 	count, err := res.RowsAffected()
+	return count == 1, err
+}
+
+func (s *store) webCredentialsByOrigin(ctx context.Context, origin string) (webCredentials, bool, error) {
+	out := webCredentials{origin: origin}
+	err := s.db.QueryRowContext(ctx, `SELECT id, token_cipher, refresh_token_cipher FROM checkin_sites WHERE origin=?`, origin).Scan(&out.siteID, &out.tokenCipher, &out.refreshCipher)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, false, nil
+	}
 	if err != nil {
-		return fmt.Errorf("check persisted check-in tokens: %w", err)
+		return out, false, err
 	}
-	if count != 1 {
-		return errors.New("check-in site not found")
+	if len(out.tokenCipher) > 0 {
+		out.token, err = s.cipher.decrypt(out.tokenCipher, siteAAD(out.siteID, "checkin-token"))
+		if err != nil {
+			return webCredentials{}, false, err
+		}
 	}
-	return nil
+	if len(out.refreshCipher) > 0 {
+		out.refreshToken, err = s.cipher.decrypt(out.refreshCipher, siteAAD(out.siteID, "checkin-refresh-token"))
+		if err != nil {
+			return webCredentials{}, false, err
+		}
+	}
+	return out, true, nil
 }
 
 func (s *store) claimAutoCheckinSites(ctx context.Context, now func() time.Time, settings Settings, plan checkinDayPlan) ([]CheckinSiteSecret, error) {

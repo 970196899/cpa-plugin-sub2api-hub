@@ -562,6 +562,51 @@ test('checkin card events survive redraw and support four locales', { timeout: 3
   }
 });
 
+test('OpenMinds protocol labels and claim messages', () => {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  const translations = JSON.parse(html.match(/<script id="translations" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+  const source = name => html.match(new RegExp(`^    function ${name}\\(.*?^    \\}`, 'ms'))[0];
+  const helpers = loadCheckinHelpersFromHTML();
+  const label = vm.compileFunction(`${source('checkinProtocolLabel')};return checkinProtocolLabel;`)();
+  for (const [locale, protocol, paused, full] of [
+    ['zh-CN', 'OpenMinds 协议', '每日领取已暂停', '余额已满，暂无需领取'],
+    ['zh-TW', 'OpenMinds 協定', '每日領取已暫停', '餘額已滿，暫無需領取'],
+    ['en', 'OpenMinds protocol', 'Daily claims are paused', 'Balance is full; no claim needed'],
+    ['ru', 'Протокол OpenMinds', 'Ежедневное получение приостановлено', 'Баланс заполнен, получение не требуется']
+  ]) {
+    const translate = key => translations[locale][key];
+    assert.equal(label('openminds', translate), protocol);
+    assert.equal(helpers.formatCheckinDetail('openminds_claim_paused', '', translate), paused);
+    assert.equal(helpers.formatCheckinDetail('', 'openminds_balance_full', translate), full);
+  }
+  assert.equal(helpers.checkinStatusPresentation('failed').className, 'error');
+  assert.equal(helpers.checkinStatusPresentation('already_checked_in').className, 'ok');
+  assert.equal(helpers.formatCheckinDetail('custom detail', '', key => key), 'custom detail');
+  assert.doesNotMatch(html, /<select[^>]*checkin-protocol/);
+
+  const constants = html.slice(html.indexOf('    const escapeHTML ='), html.indexOf('    const fieldLabel ='));
+  for (const amount of [-1, 0]) {
+    const nodes = {};
+    const el = id => nodes[id] ||= { querySelectorAll: () => [], classList: { toggle() {} } };
+    const render = vm.compileFunction(`
+      const language = 'en'; const SOURCES = [];
+      const t = (key, params) => key === 'checkin.reward' ? params.amount : key;
+      ${constants}
+      const {checkinStatusPresentation,formatCheckinDetail} = helpers;
+      const renderCheckinScheduleMeta = () => {}, renderCheckinBatch = () => {}, updateCheckinRunButtons = () => {};
+      const state = {checkin_sites:[{id:'site',origin:'https://fixture.test',detected_protocol:'openminds',last_reward:amount,last_unit:'USD'}]};
+      let checkinLogSiteFilter = '';
+      const checkinLogs = [{site_id:'site',protocol:'openminds',reward:amount,unit:'USD'}];
+      ${source('checkinProtocolLabel')}
+      ${source('renderCheckinPage')}
+      ${source('renderCheckinLogs')}
+      renderCheckinPage();
+    `, ['helpers', 'el', 'amount'])(helpers, el, amount);
+    assert.match(nodes.checkinSiteList.innerHTML, new RegExp(`${amount} USD`));
+    assert.match(nodes.checkinLogsBody.innerHTML, new RegExp(`${amount} USD`));
+  }
+});
+
 test('refresh token guidance and rejection details work in all four languages', () => {
   const html = fs.readFileSync(indexHTMLPath, 'utf8');
   assert.match(html, /<label for="checkin-refresh-[^\n]+checkin\.refreshTokenLabel[^\n]+\n[^\n]+checkin\.refreshTokenPrivateHint/);
@@ -626,7 +671,8 @@ test('ZZ protocol UI option, labels, four-language translations, and message-cod
 
   const zzOptions = html.match(/<option value="zz"(?:\s|>)/g) || [];
   assert.equal(zzOptions.length, 0, '协议选择已由自动探测替代');
-  assert.match(html, /case 'zz':\s*return t\('checkin\.protocolZZ'\);/, 'checkinProtocolLabel must map zz to checkin.protocolZZ');
+  const protocolLabel = vm.compileFunction(`${html.match(/^    function checkinProtocolLabel\(.*?^    \}/ms)[0]};return checkinProtocolLabel;`)();
+  for (const locale of ['zh-CN', 'zh-TW', 'en', 'ru']) assert.equal(protocolLabel('zz', key => translations[locale][key]), translations[locale]['checkin.protocolZZ']);
 
   const helpers = loadCheckinHelpersFromHTML();
   assert.equal(typeof helpers.checkinMessageKey, 'function', 'checkinMessageKey helper must exist');
