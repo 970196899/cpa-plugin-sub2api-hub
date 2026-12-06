@@ -139,7 +139,7 @@ GET /v0/resource/plugins/sub2api-hub/open
 make test
 make vet
 make build
-make package VERSION=0.3.3.5
+make package VERSION=0.3.3.6
 ```
 
 每个发布压缩包的根目录只包含一个动态库，并生成对应 SHA-256 文件。推送 `v*` 标签后，GitHub Actions 会为 Linux、macOS、Windows 和 FreeBSD 构建并创建 GitHub Release。
