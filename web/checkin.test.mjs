@@ -18,7 +18,7 @@ function loadCheckinHelpersFromHTML() {
   assert.ok(start !== -1 && end !== -1 && end > start, 'missing @checkin-helpers block in web/index.html');
   const block = html.slice(start + startMarker.length, end);
   const wrapper = `${block}
-exports.parseScheduleTimesInput = parseScheduleTimesInput;
+exports.parseCheckinScheduleRange = typeof parseCheckinScheduleRange === 'function' ? parseCheckinScheduleRange : undefined;
 exports.resolveEffectiveCheckinTimezone = resolveEffectiveCheckinTimezone;
 exports.buildCheckinSitePatch = buildCheckinSitePatch;
 exports.checkinStatusPresentation = checkinStatusPresentation;
@@ -32,19 +32,16 @@ exports.createCheckinAutosaveController = typeof createCheckinAutosaveController
   return helpers;
 }
 
-test('parseScheduleTimesInput parses separators, deduplicates, sorts, and rejects invalid inputs', () => {
-  const helpers = loadCheckinHelpersFromHTML();
-  assert.deepEqual(
-    helpers.parseScheduleTimesInput('12:05，08:30\n08:30; 00:00  23:59'),
-    ['00:00', '08:30', '12:05', '23:59']
-  );
-
-  for (const invalid of ['', '   ', '25:00', '8:30', '12:60', 'abc']) {
-    assert.throws(() => helpers.parseScheduleTimesInput(invalid), Error, `expected error for ${JSON.stringify(invalid)}`);
+test('checkin range form validates endpoints and keeps boundary minutes', () => {
+  const { parseCheckinScheduleRange: parse } = loadCheckinHelpersFromHTML();
+  assert.equal(typeof parse, 'function');
+  assert.deepEqual(parse('00:00', '23:59'), { start: '00:00', end: '23:59' });
+  assert.deepEqual(parse('08:30', '08:30'), { start: '08:30', end: '08:30' });
+  for (const invalid of ['', '   ', '24:00', '8:30', '12:60', '08:30\n', ' 08:30']) {
+    assert.throws(() => parse(invalid, '23:59'), { i18nKey: 'checkin.errorScheduleTime' });
+    assert.throws(() => parse('00:00', invalid), { i18nKey: 'checkin.errorScheduleTime' });
   }
-
-  const times = Array.from({ length: 25 }, (_, i) => `08:${String(i).padStart(2, '0')}`);
-  assert.deepEqual(helpers.parseScheduleTimesInput(times.join(',')), times);
+  assert.throws(() => parse('11:00', '08:00'), { i18nKey: 'checkin.errorScheduleRange' });
 });
 
 test('resolveEffectiveCheckinTimezone falls back checkin -> cleanup -> usage -> empty', () => {
@@ -109,7 +106,9 @@ test('createCheckinCoordinator orchestrates settings, site updates, runs, logs, 
   let state = {
     settings: {
       checkin_auto_enabled: false,
-      checkin_schedule_times: ['08:30', '12:05'],
+      checkin_schedule_start: '08:00',
+      checkin_schedule_end: '11:00',
+      checkin_today_plan_time: '08:45',
       checkin_timezone: ''
     },
     checkin_sites: [
@@ -128,6 +127,11 @@ test('createCheckinCoordinator orchestrates settings, site updates, runs, logs, 
     getState: () => state,
     setLogs: next => { logs = next; },
     onChanged: () => { renderCount++; },
+    writeSettings: async body => {
+      requests.push({ url: '/v0/management/sub2api-hub/settings', method: 'PUT', body });
+      state.settings = { ...state.settings, ...body, checkin_today_plan_time: '08:47' };
+      return state.settings;
+    },
     authFetch: async (url, options = {}) => {
       requests.push({ url, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
       if (url.endsWith('/settings') && options.method === 'PUT') {
@@ -154,10 +158,9 @@ test('createCheckinCoordinator orchestrates settings, site updates, runs, logs, 
   });
 
   // 1. Save check-in settings
-  await coordinator.saveSettings({ enabled: true, scheduleTimesText: '12:05, 08:30', timezone: 'Asia/Shanghai' });
-  assert.equal(state.settings.checkin_auto_enabled, true);
-  assert.deepEqual(state.settings.checkin_schedule_times, ['08:30', '12:05']);
-  assert.equal(state.settings.checkin_timezone, 'Asia/Shanghai');
+  const saved = await coordinator.saveSettings({ enabled: true, scheduleStart: '08:30', scheduleEnd: '12:05', timezone: 'Asia/Shanghai' });
+  assert.deepEqual(requests[0]?.body, { checkin_auto_enabled: true, checkin_schedule_start: '08:30', checkin_schedule_end: '12:05', checkin_timezone: 'Asia/Shanghai' });
+  assert.equal(saved.checkin_today_plan_time, '08:47');
 
   // 2. Save site token & clear token
   await coordinator.saveSite('s-1', { enabled: true, protocolMode: 'qingxiang', tokenDraft: 'tok-abc-9999' });
@@ -189,6 +192,136 @@ function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
+}
+
+function settingsPageFixture() {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  const getFunction = name => html.match(new RegExp(`^    (?:async )?function ${name}\\(.*?^    \\}`, 'ms'))?.[0] || '';
+  const controls = Object.fromEntries(Object.entries({
+    usageDays: '30', usageStartDate: '', usageEndDate: '', usageTimezone: 'Asia/Tokyo', retryCount: '0',
+    concurrency: '4', timeoutSeconds: '15', intervalMinutes: '60', globalProxy: 'http://fixture.example',
+    cleanupHour: '3', cleanupAutoDays: '30', cleanupTimezone: 'Asia/Shanghai',
+    checkinScheduleStart: '07:31', checkinScheduleEnd: '09:31', checkinTodayPlan: '', checkinEffectiveTz: ''
+  }).map(([key, value]) => [key, { value }]));
+  const requests = [], messages = [];
+  const authFetch = (url, options = {}) => {
+    const request = { ...deferred(), url, method: options.method || 'GET', body: options.body && JSON.parse(options.body) };
+    requests.push(request);
+    return request.promise;
+  };
+  const el = id => controls[id] ||= {};
+  const document = { querySelector: () => ({ checked: true }) };
+  const t = (key, params) => params?.tz || key;
+  const noop = () => {};
+  const block = html.split('// @provider-name-helpers:start')[1].split('// @provider-name-helpers:end')[0];
+  const writer = html.match(/^    const settingsWriter = createSettingsWriter\(\{.*?^    \}\);/ms)?.[0] || '';
+  const methods = ['createSessionLoginRunner', 'saveCleanupSettings', 'saveSettings', 'clearGlobalProxy', 'reloadState', 'reloadEverything', 'readSettingsSnapshot', 'renderCheckinScheduleMeta', 'renderCheckinSettings', 'resolveEffectiveCheckinTimezone', 'createSettingsWriter'];
+  const page = vm.compileFunction(`
+    requireBlock();
+    ${block}
+    ${methods.map(getFunction).join('\n')}
+    const API = '/v0/management/sub2api-hub';
+    let state = {providers:[{id:'p'}],settings:{checkin_today_plan_time:'08:30'}};
+    let checkinLogs = [], checkinLogSiteFilter = '';
+    const sessionLoginRunner = createSessionLoginRunner({});
+    const checkinCoordinator = {isMutating: () => false};
+    const nameCoordinator = createProviderNameCoordinator({isLoggedIn:()=>true,isMutating:()=>false,setState:s=>{state=s;},getState:()=>state,syncCandidatesFromState:noop,getCandidates:()=>[]});
+    const renderMonitor = noop, syncCleanupProviderLabels = noop, renderBatch = noop, renderSettings = noop, renderCleanupPage = noop, renderProviderConfig = noop, loadCandidates = noop, isISODate = () => true;
+    const toast = message => messages.push(message);
+    const renderCheckinPage = () => { if (typeof renderCheckinScheduleMeta === 'function') renderCheckinScheduleMeta(); };
+    const renderAll = renderCheckinPage;
+    ${writer}
+    return {saveCleanupSettings,saveSettings,clearGlobalProxy,reloadState,reloadEverything,renderCheckinSettings,sessionLoginRunner,getState:()=>state};
+  `, ['authFetch', 'el', 'document', 't', 'noop', 'messages', 'requireBlock'])(authFetch, el, document, t, noop, messages, noop);
+  return { ...page, controls, requests, messages };
+}
+
+const afterTurn = () => new Promise(resolve => setImmediate(resolve));
+const snapshot = (minute, timezone = 'UTC') => ({ providers: [{ id: 'p' }], settings: { checkin_today_plan_time: minute, checkin_effective_timezone: timezone } });
+
+test('checkin plan display updates without rewriting schedule drafts', { timeout: 2000 }, async () => {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  for (const id of ['checkinScheduleStart', 'checkinScheduleEnd']) assert.match(html, new RegExp(`id="${id}" type="time" step="60"`));
+  assert.match(html, /id="checkinTodayPlan"/);
+  for (const key of ['scheduleStart', 'scheduleEnd', 'todayPlan', 'errorScheduleTime', 'errorScheduleRange']) {
+    assert.equal(html.match(new RegExp(`"checkin\\.${key}":`, 'g'))?.length, 4);
+  }
+  const f = settingsPageFixture();
+  for (const minute of ['08:47', '']) {
+    const poll = f.reloadState();
+    f.requests.at(-1).resolve(snapshot(minute));
+    await poll;
+    assert.equal(f.controls.checkinTodayPlan.textContent, minute || '—');
+    assert.equal(f.controls.checkinScheduleStart.value, '07:31');
+    assert.equal(f.controls.checkinScheduleEnd.value, '09:31');
+  }
+});
+
+for (const [method, poll, zone] of [
+  ['saveCleanupSettings', 'reloadState', 'Asia/Shanghai'], ['saveSettings', 'reloadState', 'Asia/Tokyo'],
+  ['saveSettings', 'reloadEverything', 'Asia/Tokyo']
+]) {
+  test(`${method} keeps the new plan when ${poll} returns late`, { timeout: 2000 }, async () => {
+    const f = settingsPageFixture();
+    const staleRead = f[poll]();
+    const save = f[method]();
+    await afterTurn();
+    assert.deepEqual(f.requests.map(r => r.method), ['GET', 'PUT']);
+    f.requests[1].resolve(snapshot('08:47', zone).settings);
+    await save;
+    f.requests[0].resolve(snapshot('08:30'));
+    await staleRead;
+    assert.equal(f.getState().settings.checkin_today_plan_time, '08:47');
+    assert.equal(f.controls.checkinTodayPlan.textContent, '08:47');
+    assert.equal(f.controls.checkinEffectiveTz.textContent, zone);
+    assert.equal(f.controls.checkinScheduleStart.value, '07:31');
+  });
+}
+
+for (const fail of [false, true]) {
+  test(`settings PUTs serialize even when the first request ${fail ? 'fails' : 'succeeds'}`, { timeout: 2000 }, async () => {
+    const f = settingsPageFixture();
+    const a = f.saveSettings();
+    const aCheck = fail ? assert.rejects(a, /fixture failure/) : a;
+    const b = f.clearGlobalProxy();
+    await afterTurn();
+    assert.equal(f.requests.length, 1);
+    await f.reloadState();
+    assert.equal(f.requests.length, 1);
+    if (fail) f.requests[0].reject(new Error('fixture failure'));
+    else f.requests[0].resolve({ ...snapshot('08:47').settings, global_proxy_configured: true });
+    await aCheck;
+    await afterTurn();
+    assert.equal(f.requests[1].body.global_proxy, '');
+    f.requests[1].resolve({ ...snapshot('08:48').settings, global_proxy_configured: false });
+    await b;
+    assert.equal(f.getState().settings.global_proxy_configured, false);
+    assert.equal(f.controls.checkinTodayPlan.textContent, '08:48');
+  });
+}
+
+for (const unauthorized of [false, true]) {
+  test(`settings from a prior session skip queued writes and ignore stale ${unauthorized ? '401' : 'success'}`, { timeout: 2000 }, async () => {
+    const f = settingsPageFixture();
+    const a = f.saveSettings();
+    const b = f.clearGlobalProxy();
+    await afterTurn();
+    f.sessionLoginRunner.invalidateSession();
+    const c = f.saveCleanupSettings();
+    await afterTurn();
+    assert.equal(f.requests.length, 1);
+    if (unauthorized) f.requests[0].reject(Object.assign(new Error('old key'), { status: 401 }));
+    else f.requests[0].resolve(snapshot('08:47').settings);
+    await Promise.all([a, b]);
+    await afterTurn();
+    assert.equal(f.getState().settings.checkin_today_plan_time, '08:30');
+    assert.equal(f.messages.length, 0);
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests[1].body.cleanup_timezone, 'Asia/Shanghai');
+    f.requests[1].resolve(snapshot('08:48').settings);
+    await c;
+    assert.equal(f.controls.checkinTodayPlan.textContent, '08:48');
+  });
 }
 
 function cardFixture(id = 'site-a') {
@@ -426,6 +559,28 @@ test('checkin card events survive redraw and support four locales', { timeout: 3
     assert.equal(typeof text, 'string'); assert.ok(text.trim());
     if (key === 'refreshTokenConfigured') assert.match(text, /\{hint\}/);
     if (key === 'refreshTokenCleared') assert.match(text, /\{name\}/);
+  }
+});
+
+test('refresh token guidance and rejection details work in all four languages', () => {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  assert.match(html, /<label for="checkin-refresh-[^\n]+checkin\.refreshTokenLabel[^\n]+\n[^\n]+checkin\.refreshTokenPrivateHint/);
+  const translations = JSON.parse(html.match(/<script id="translations" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+  const { formatCheckinDetail } = loadCheckinHelpersFromHTML();
+  for (const [locale, privateMode, close, logout] of [
+    ['zh-CN', /无痕/, /关闭/, /不要.*退出/], ['zh-TW', /無痕/, /關閉/, /不要.*登出/],
+    ['en', /private window/i, /close/i, /without signing out/i], ['ru', /приватн/i, /закройте/i, /не выходя/i]
+  ]) {
+    const translate = key => translations[locale][key];
+    const hint = translate('checkin.refreshTokenPrivateHint');
+    for (const part of [privateMode, close, logout]) assert.match(hint, part);
+    const rejection = translate('checkin.refreshTokenRejected');
+    assert.match(rejection, privateMode);
+    for (const code of ['checkin_refresh_token_rejected', 'check-in refresh token expired (HTTP 400/401)']) {
+      assert.equal(formatCheckinDetail(code, '', translate), rejection);
+      assert.equal(formatCheckinDetail('', code, translate), rejection);
+    }
+    assert.equal(formatCheckinDetail('', 'unrecognized', translate), 'unrecognized');
   }
 });
 

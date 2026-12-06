@@ -37,9 +37,10 @@ const (
 	maxCheckinLogs          = 500
 )
 
-func defaultCheckinScheduleTimes() []string {
-	return []string{"08:30", "12:05"}
-}
+const (
+	defaultCheckinScheduleStart = "08:00"
+	defaultCheckinScheduleEnd   = "11:00"
+)
 
 type Settings struct {
 	GlobalProxy            string
@@ -58,7 +59,8 @@ type Settings struct {
 	CleanupTimezone        string
 	CleanupProviderIDs     []string
 	CheckinAutoEnabled     bool
-	CheckinScheduleTimes   []string
+	CheckinScheduleStart   string
+	CheckinScheduleEnd     string
 	CheckinTimezone        string
 	UpdatedAt              time.Time
 }
@@ -81,7 +83,9 @@ type SettingsView struct {
 	CleanupTimezone          string    `json:"cleanup_timezone"`
 	CleanupProviderIDs       []string  `json:"cleanup_provider_ids,omitempty"`
 	CheckinAutoEnabled       bool      `json:"checkin_auto_enabled"`
-	CheckinScheduleTimes     []string  `json:"checkin_schedule_times"`
+	CheckinScheduleStart     string    `json:"checkin_schedule_start"`
+	CheckinScheduleEnd       string    `json:"checkin_schedule_end"`
+	CheckinTodayPlanTime     string    `json:"checkin_today_plan_time"`
 	CheckinTimezone          string    `json:"checkin_timezone"`
 	CheckinEffectiveTimezone string    `json:"checkin_effective_timezone,omitempty"`
 	UpdatedAt                time.Time `json:"updated_at"`
@@ -104,7 +108,8 @@ type SettingsUpdate struct {
 	CleanupTimezone        *string   `json:"cleanup_timezone,omitempty"`
 	CleanupProviderIDs     *[]string `json:"cleanup_provider_ids,omitempty"`
 	CheckinAutoEnabled     *bool     `json:"checkin_auto_enabled,omitempty"`
-	CheckinScheduleTimes   *[]string `json:"checkin_schedule_times,omitempty"`
+	CheckinScheduleStart   *string   `json:"checkin_schedule_start,omitempty"`
+	CheckinScheduleEnd     *string   `json:"checkin_schedule_end,omitempty"`
 	CheckinTimezone        *string   `json:"checkin_timezone,omitempty"`
 }
 

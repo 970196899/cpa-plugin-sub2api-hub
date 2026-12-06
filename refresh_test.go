@@ -418,7 +418,7 @@ func TestCheckinRotationIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		_, done, err := app.startCheckinWithDone(ctx, "manual", nil, "")
+		_, done, err := app.startCheckinWithDone(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +467,7 @@ func TestCheckinRotationIntegration(t *testing.T) {
 		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
 			t.Fatal(err)
 		}
-		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+		_, done, err := app.startCheckinWithDone(ctx, []string{id})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -542,14 +542,10 @@ func TestCheckinRotationIntegration(t *testing.T) {
 				fmt.Fprint(w, `{"code":0,"data":{"reward":1}}`)
 			}))
 			defer server.Close()
-			clock := &testClock{now: time.Date(2026, 12, 4, 8, 30, 0, 0, time.UTC)}
+			clock := &testClock{now: time.Date(2026, 12, 4, 8, 29, 0, 0, time.UTC)}
 			prober := &testProber{started: make(chan ProviderSecret, 4)}
-			var err error
-			app, err = newApplicationWithDeps(t.TempDir(), prober, nil, clock.Now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer app.close()
+			app = newCheckinTickTestApplication(t, t.TempDir(), nil, clock)
+			app.prober = prober
 			if _, err := app.replaceProviders(ctx, []ProviderInput{{SourceType: "codex-api-key", SourceRef: "rotation", Name: "Rotation", BaseURL: server.URL, APIKey: "fixture-key"}}); err != nil {
 				t.Fatal(err)
 			}
@@ -569,12 +565,10 @@ func TestCheckinRotationIntegration(t *testing.T) {
 			}
 			var done <-chan struct{}
 			if mode == "auto" {
-				times, tz := []string{"08:30"}, "UTC"
-				if _, err := app.store.updateSettings(ctx, SettingsUpdate{CheckinAutoEnabled: &enabled, CheckinScheduleTimes: &times, CheckinTimezone: &tz}); err != nil {
-					t.Fatal(err)
-				}
+				configureDailyCheckin(t, app, "08:30", "08:30", "UTC")
+				clock.Set(time.Date(2026, 12, 4, 8, 30, 0, 0, time.UTC))
 				var ran bool
-				done, ran = app.runCheckinTick(clock.Now())
+				done, ran = app.runCheckinTick()
 				if !ran {
 					t.Fatal("refresh-only schedule omitted")
 				}
@@ -583,10 +577,11 @@ func TestCheckinRotationIntegration(t *testing.T) {
 				if mode != "manual-all" {
 					ids = []string{id}
 				}
-				_, done, err = app.startCheckinWithDone(ctx, "manual", ids, "")
+				_, manualDone, err := app.startCheckinWithDone(ctx, ids)
 				if err != nil {
 					t.Fatal(err)
 				}
+				done = manualDone
 			}
 			waitDone(t, done)
 			if !persistedBeforeRequest.Load() {
@@ -683,7 +678,7 @@ func TestCheckinRotationIntegration(t *testing.T) {
 		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
 			t.Fatal(err)
 		}
-		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+		_, done, err := app.startCheckinWithDone(ctx, []string{id})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -693,11 +688,11 @@ func TestCheckinRotationIntegration(t *testing.T) {
 			t.Fatal("refresh not started")
 		}
 		for _, ids := range [][]string{{id}, {other}, nil} {
-			if _, err := app.startCheckin(ctx, "manual", ids); !errors.Is(err, errCheckinRunning) {
+			if _, err := app.startCheckin(ctx, ids); !errors.Is(err, errCheckinRunning) {
 				t.Fatal("concurrent start accepted", err)
 			}
 		}
-		if _, ran := app.runCheckinTick(clock.Now()); ran {
+		if _, ran := app.runCheckinTick(); ran {
 			t.Fatal("concurrent schedule accepted")
 		}
 		for _, field := range []string{"token", "refresh_token"} {
@@ -716,7 +711,7 @@ func TestCheckinRotationIntegration(t *testing.T) {
 		if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Token: &stale}); err != nil {
 			t.Fatal(err)
 		}
-		_, done, err = app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+		_, done, err = app.startCheckinWithDone(ctx, []string{id})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -770,7 +765,7 @@ func TestCheckinRotationIntegration(t *testing.T) {
 	if _, err := app.updateCheckinSite(context.Background(), CheckinSiteUpdate{SiteID: state.CheckinSites[0].ID, Enabled: &enabled, RefreshToken: &refreshToken}); err != nil {
 		t.Fatal(err)
 	}
-	_, done, err := app.startCheckinWithDone(context.Background(), "manual", []string{state.CheckinSites[0].ID}, "")
+	_, done, err := app.startCheckinWithDone(context.Background(), []string{state.CheckinSites[0].ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -792,17 +787,91 @@ func TestCheckinRotationIntegration(t *testing.T) {
 	}
 }
 
+func TestRealCheckinMinutes(t *testing.T) {
+	cases := []struct {
+		name, day, zone, start, end string
+		want                        []string
+		count                       int
+	}{
+		{"full day", "2026-12-03", "UTC", "00:00", "23:59", nil, 1440},
+		{"fixed", "2026-12-03", "UTC", "08:30", "08:30", []string{"08:30"}, 1},
+		{"reverse", "2026-12-03", "UTC", "09:00", "08:00", nil, 0},
+		{"spring gap", "2026-03-08", "America/New_York", "01:58", "03:01", []string{"01:58", "01:59", "03:00", "03:01"}, 4},
+		{"all missing", "2026-03-08", "America/New_York", "02:00", "02:59", nil, 0},
+		{"fall fold", "2026-11-01", "America/New_York", "00:59", "02:00", nil, 62},
+		{"half hour jump", "2026-10-04", "Australia/Lord_Howe", "01:59", "02:30", []string{"01:59", "02:30"}, 2},
+		{"partial minute", "1972-01-07", "Africa/Monrovia", "00:43", "00:45", []string{"00:44", "00:45"}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := realCheckinMinutes(tc.day, loc, tc.start, tc.end)
+			if len(got) != tc.count {
+				t.Fatalf("minutes=%v, count=%d, want %d", got, len(got), tc.count)
+			}
+			for i, minute := range got {
+				if minute < tc.start || minute > tc.end || (i > 0 && got[i-1] >= minute) {
+					t.Fatalf("invalid minute order: %v", got)
+				}
+			}
+			if tc.want != nil && fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("minutes=%v, want %v", got, tc.want)
+			}
+			if tc.name == "full day" && (got[0] != "00:00" || got[1439] != "23:59") {
+				t.Fatalf("lost endpoints: %v", got)
+			}
+			if tc.name == "fall fold" {
+				count := 0
+				for _, minute := range got {
+					if minute == "01:30" {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Fatalf("01:30 appears %d times", count)
+				}
+			}
+		})
+	}
+}
+
+func TestPickCheckinMinute(t *testing.T) {
+	minutes := []string{"08:00", "08:01", "11:00"}
+	for _, index := range []int{0, 2} {
+		calls := 0
+		got, err := pickCheckinMinute(minutes, func(n int) (int, error) {
+			calls++
+			if n != 3 || calls != 1 {
+				t.Fatalf("draw n=%d calls=%d", n, calls)
+			}
+			return index, nil
+		})
+		if err != nil || got != minutes[index] || calls != 1 {
+			t.Fatalf("got=%q err=%v calls=%d", got, err, calls)
+		}
+	}
+	got, err := pickCheckinMinute(nil, func(int) (int, error) { t.Fatal("empty set drew an index"); return 0, nil })
+	if got != "" || err != nil {
+		t.Fatalf("empty got=%q err=%v", got, err)
+	}
+	wantErr := errors.New("entropy unavailable")
+	got, err = pickCheckinMinute(minutes, func(int) (int, error) { return 0, wantErr })
+	if got != "" || !errors.Is(err, wantErr) {
+		t.Fatalf("failed draw got=%q err=%v", got, err)
+	}
+}
+
 func TestCheckinSettingsValidationAndTimezoneFallback(t *testing.T) {
 	app := newTestApplication(t, &testProber{})
-	for _, badTimes := range [][]string{
-		{},
-		{"25:00"},
-		{"8:30"},
-		{"12:60"},
-	} {
-		times := badTimes
-		if _, err := app.updateSettings(context.Background(), SettingsUpdate{CheckinScheduleTimes: &times}); err == nil {
-			t.Fatalf("CheckinScheduleTimes %v error = nil", badTimes)
+	for _, bad := range []string{"", "25:00", "8:30", "12:60", "08:30 ", " 08:30"} {
+		if _, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinScheduleStart: &bad}); err == nil {
+			t.Fatalf("start %q error=nil", bad)
+		}
+		if _, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinScheduleEnd: &bad}); err == nil {
+			t.Fatalf("end %q error=nil", bad)
 		}
 	}
 	badTZ := "Invalid/Timezone_Name"
@@ -810,24 +879,13 @@ func TestCheckinSettingsValidationAndTimezoneFallback(t *testing.T) {
 		t.Fatal("invalid CheckinTimezone error = nil")
 	}
 
-	var manyTimes []string
-	for i := 0; i < 25; i++ {
-		manyTimes = append(manyTimes, fmt.Sprintf("08:%02d", 30+i))
-	}
-	if result, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinScheduleTimes: &manyTimes}); err != nil || len(result.CheckinScheduleTimes) != 25 {
-		t.Fatalf("25 valid times: got %d, error=%v", len(result.CheckinScheduleTimes), err)
-	}
-	rawTimes := []string{"12:05", "08:30", "08:30"}
 	autoCheckin := true
-	settings, err := app.updateSettings(context.Background(), SettingsUpdate{
-		CheckinAutoEnabled:   &autoCheckin,
-		CheckinScheduleTimes: &rawTimes,
-	})
-	if err != nil {
-		t.Fatalf("updateSettings() error = %v", err)
+	settings, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinAutoEnabled: &autoCheckin, CheckinScheduleStart: ptrString("00:00"), CheckinScheduleEnd: ptrString("23:59")})
+	if err != nil || !settings.CheckinAutoEnabled || settings.CheckinScheduleStart != "00:00" || settings.CheckinScheduleEnd != "23:59" {
+		t.Fatalf("full day=%+v err=%v", settings, err)
 	}
-	if !settings.CheckinAutoEnabled || len(settings.CheckinScheduleTimes) != 2 || settings.CheckinScheduleTimes[0] != "08:30" || settings.CheckinScheduleTimes[1] != "12:05" {
-		t.Fatalf("normalized schedule times = %+v", settings.CheckinScheduleTimes)
+	if _, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinScheduleStart: ptrString("23:59"), CheckinScheduleEnd: ptrString("00:00")}); err == nil {
+		t.Fatal("reverse range accepted")
 	}
 
 	if loc := resolveCheckinLocation(Settings{CheckinTimezone: "Asia/Tokyo", CleanupTimezone: "Asia/Shanghai", UsageTimezone: "UTC"}); loc.String() != "Asia/Tokyo" {
@@ -858,7 +916,7 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 	}
 	exec := &testCheckinExecutor{proxies: make(chan string, 10), resultFn: alreadyDone}
 	clock := &testClock{now: time.Date(2026, 12, 3, 0, 26, 10, 0, time.UTC)}
-	app := newTestApplicationWithDeps(t, &testProber{}, exec, clock.Now)
+	app := newCheckinTickTestApplication(t, t.TempDir(), exec, clock)
 
 	pProxy := "http://127.0.0.1:18888"
 	gProxy := "http://127.0.0.1:19999"
@@ -890,7 +948,7 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 		}
 	}
 
-	_, done1, err := app.startCheckinWithDone(ctx, "manual", []string{site1ID}, "")
+	_, done1, err := app.startCheckinWithDone(ctx, []string{site1ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -913,7 +971,7 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Set(clock.Now().Add(time.Minute))
-	_, done2, err := app.startCheckinWithDone(ctx, "manual", []string{site1ID}, "")
+	_, done2, err := app.startCheckinWithDone(ctx, []string{site1ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -926,7 +984,7 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Set(clock.Now().Add(time.Minute))
-	_, done3, err := app.startCheckinWithDone(ctx, "manual", []string{site1ID}, "")
+	_, done3, err := app.startCheckinWithDone(ctx, []string{site1ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -940,17 +998,12 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 	app.mu.Lock()
 	app.checkinExec = blockExec
 	app.mu.Unlock()
-	shanghai, _ := time.LoadLocation("Asia/Shanghai")
-	autoTrue := true
-	times := []string{"08:30"}
-	tz := "Asia/Shanghai"
-	if _, err := app.updateSettings(ctx, SettingsUpdate{CheckinAutoEnabled: &autoTrue, CheckinScheduleTimes: &times, CheckinTimezone: &tz}); err != nil {
-		t.Fatal(err)
-	}
+	clock.Set(time.Date(2026, 12, 3, 0, 29, 30, 0, time.UTC))
+	configureDailyCheckin(t, app, "08:30", "08:30", "Asia/Shanghai")
 
-	// 手动任务占用巡检分钟：同站不重签，另一站仍可巡检。
+	// 手动只暂时阻塞自动批次，不消耗轮次。
 	clock.Set(time.Date(2026, 12, 3, 0, 30, 10, 0, time.UTC))
-	batch1, doneBlock, err := app.startCheckinWithDone(ctx, "manual", []string{site1ID}, "")
+	batch1, doneBlock, err := app.startCheckinWithDone(ctx, []string{site1ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -961,7 +1014,7 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 	}
 
 	for _, conflictIDs := range [][]string{{site1ID}, {site2ID}, nil} {
-		if _, err := app.startCheckin(ctx, "manual", conflictIDs); !errors.Is(err, errCheckinRunning) {
+		if _, err := app.startCheckin(ctx, conflictIDs); !errors.Is(err, errCheckinRunning) {
 			t.Fatalf("conflict startCheckin(%v) = %v, want errCheckinRunning", conflictIDs, err)
 		}
 	}
@@ -975,8 +1028,7 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 		t.Fatalf("updateCheckinSite during checkin = %v, want errCheckinRunning", err)
 	}
 
-	tickTime := time.Date(2026, 12, 3, 8, 30, 10, 0, shanghai)
-	if _, ran := app.runCheckinTick(tickTime); ran {
+	if _, ran := app.runCheckinTick(); ran {
 		t.Fatal("runCheckinTick must skip while manual checkin batch is active")
 	}
 	viewsMid, _ := app.store.checkinSiteViews(ctx)
@@ -992,19 +1044,272 @@ func TestCheckinProxyPriorityAndConcurrencyConflict(t *testing.T) {
 
 	close(release)
 	waitDone(t, doneBlock)
+	assertDailyConsumed(t, app, "2026-12-03", false)
 	blockExec.release = nil
-	tickDone, ran := app.runCheckinTick(tickTime.Add(10 * time.Second))
+	clock.Set(clock.Now().Add(10 * time.Second))
+	tickDone, ran := app.runCheckinTick()
 	if !ran || tickDone == nil {
 		t.Fatal("runCheckinTick after manual batch finished did not run")
 	}
 	waitDone(t, tickDone)
-	if blockExec.callCount.Load() != 2 {
-		t.Fatalf("manual + scheduled site calls=%d, want 2", blockExec.callCount.Load())
+	if blockExec.callCount.Load() != 3 {
+		t.Fatalf("manual + scheduled site calls=%d, want 3", blockExec.callCount.Load())
 	}
 	if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: site2ID}); err != nil {
 		t.Fatalf("updateCheckinSite after finish error = %v", err)
 	}
 }
+
+// 调度单元测试不启动真实 ticker，避免与显式 tick 竞争。
+func newCheckinTickTestApplication(t *testing.T, dir string, exec checkinExecutor, clock *testClock) *application {
+	t.Helper()
+	storage, err := openStoreAt(dir, clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if exec == nil {
+		exec = sub2APICheckinExecutor{persistTokens: storage.persistCheckinTokens}
+	}
+	app := &application{store: storage, prober: &testProber{}, checkinExec: exec, nowFunc: clock.Now, dataDir: dir, ctx: ctx, cancel: cancel,
+		schedulerNotify: make(chan struct{}, 1), checkinNotify: make(chan struct{}, 1), pendingRefreshIDs: make(map[string]struct{}), pendingRefreshRetryDelay: time.Second}
+	t.Cleanup(func() {
+		if err := app.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return app
+}
+
+func configureDailyCheckin(t *testing.T, app *application, start, end, timezone string) {
+	t.Helper()
+	enabled := true
+	if _, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinAutoEnabled: &enabled, CheckinScheduleStart: &start, CheckinScheduleEnd: &end, CheckinTimezone: &timezone}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func addDailyCheckinSite(t *testing.T, app *application) string {
+	t.Helper()
+	if _, err := app.replaceProviders(t.Context(), []ProviderInput{testProviderInput(1, "one")}); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := app.store.checkinSiteViews(t.Context())
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("sites=%v err=%v", sites, err)
+	}
+	enabled, token := true, "fixture-daily-token"
+	if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: sites[0].ID, Enabled: &enabled, Token: &token}); err != nil {
+		t.Fatal(err)
+	}
+	return sites[0].ID
+}
+
+func assertDailyConsumed(t *testing.T, app *application, date string, want bool) {
+	t.Helper()
+	var got int
+	if err := app.store.db.QueryRow(`SELECT auto_consumed FROM checkin_daily WHERE local_date=?`, date).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if (got != 0) != want {
+		t.Fatalf("date %s consumed=%d want %v", date, got, want)
+	}
+}
+
+func TestCheckinDailyWindowAndDST(t *testing.T) {
+	for _, tc := range []struct {
+		name, day, zone, start, end, tick string
+		want                              bool
+	}{
+		{"before plan", "2026-12-03", "UTC", "08:30", "08:30", "2026-12-03T08:29:59Z", false},
+		{"end minute included", "2026-12-03", "UTC", "08:30", "08:30", "2026-12-03T08:30:59.999Z", true},
+		{"next minute excluded", "2026-12-03", "UTC", "08:30", "08:30", "2026-12-03T08:31:00Z", false},
+		{"late catchup", "2026-12-03", "UTC", "08:30", "08:35", "2026-12-03T08:34:10Z", true},
+		{"missing spring hour", "2026-03-08", "America/New_York", "02:00", "02:59", "2026-03-08T07:00:00Z", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			day, _ := time.Parse("2006-01-02", tc.day)
+			clock := &testClock{now: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)}
+			exec := &testCheckinExecutor{}
+			app := newCheckinTickTestApplication(t, t.TempDir(), exec, clock)
+			addDailyCheckinSite(t, app)
+			configureDailyCheckin(t, app, tc.start, tc.end, tc.zone)
+			if tc.name == "late catchup" {
+				if _, err := app.store.db.Exec(`UPDATE checkin_daily SET planned_minute='08:30'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tick, _ := time.Parse(time.RFC3339Nano, tc.tick)
+			clock.Set(tick)
+			done, ran := app.runCheckinTick()
+			if ran != tc.want {
+				t.Fatalf("ran=%v want %v", ran, tc.want)
+			}
+			if ran {
+				waitDone(t, done)
+			}
+			assertDailyConsumed(t, app, tc.day, tc.want)
+			if tc.name == "missing spring hour" {
+				clock.Set(time.Date(2026, 3, 9, 1, 0, 0, 0, loc))
+				s, err := app.state(t.Context())
+				if err != nil || s.Settings.CheckinTodayPlanTime == "" {
+					t.Fatalf("next day=%+v err=%v", s.Settings, err)
+				}
+			}
+		})
+	}
+	t.Run("fall repeated minute", func(t *testing.T) {
+		clock := &testClock{now: time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC)}
+		exec := &testCheckinExecutor{}
+		app := newCheckinTickTestApplication(t, t.TempDir(), exec, clock)
+		addDailyCheckinSite(t, app)
+		configureDailyCheckin(t, app, "01:30", "01:30", "America/New_York")
+		for i, hour := range []int{5, 6} {
+			clock.Set(time.Date(2026, 11, 1, hour, 30, 10, 0, time.UTC))
+			done, ran := app.runCheckinTick()
+			if ran != (i == 0) {
+				t.Fatalf("occurrence %d ran=%v", i, ran)
+			}
+			if ran {
+				waitDone(t, done)
+			}
+		}
+		if exec.callCount.Load() != 1 {
+			t.Fatalf("requests=%d", exec.callCount.Load())
+		}
+	})
+}
+
+func TestCheckinDailyPlanRecomputeAndDateSwitch(t *testing.T) {
+	t.Run("stable persisted and cutoff", func(t *testing.T) {
+		clock := &testClock{now: time.Date(2026, 12, 3, 7, 0, 0, 0, time.UTC)}
+		dir := t.TempDir()
+		app := newCheckinTickTestApplication(t, dir, &testCheckinExecutor{}, clock)
+		configureDailyCheckin(t, app, "08:00", "11:00", "UTC")
+		first, err := app.state(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.store.db.Exec(`CREATE TRIGGER reject_plan_insert BEFORE INSERT ON checkin_daily BEGIN SELECT RAISE(ABORT,'stable plan'); END;
+CREATE TRIGGER reject_plan_update BEFORE UPDATE ON checkin_daily BEGIN SELECT RAISE(ABORT,'stable plan'); END;`); err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range []SettingsUpdate{{}, {CheckinScheduleStart: ptrString("08:00")}, {CleanupTimezone: ptrString("Asia/Tokyo")}, {UsageTimezone: ptrString("Asia/Shanghai")}} {
+			got, err := app.updateSettings(t.Context(), u)
+			if err != nil || got.CheckinTodayPlanTime != first.Settings.CheckinTodayPlanTime {
+				t.Fatalf("stable update=%+v err=%v", got, err)
+			}
+		}
+		if err := app.close(); err != nil {
+			t.Fatal(err)
+		}
+		app = newCheckinTickTestApplication(t, dir, &testCheckinExecutor{}, clock)
+		got, err := app.state(t.Context())
+		if err != nil || got.Settings.CheckinTodayPlanTime != first.Settings.CheckinTodayPlanTime {
+			t.Fatalf("restart=%+v err=%v", got.Settings, err)
+		}
+		if _, err := app.store.db.Exec(`DROP TRIGGER reject_plan_insert; DROP TRIGGER reject_plan_update;`); err != nil {
+			t.Fatal(err)
+		}
+		clock.Set(time.Date(2026, 12, 3, 8, 29, 50, 0, time.UTC))
+		configureDailyCheckin(t, app, "08:20", "08:30", "UTC")
+		got, err = app.state(t.Context())
+		if err != nil || got.Settings.CheckinTodayPlanTime != "08:30" {
+			t.Fatalf("next minute=%+v %v", got.Settings, err)
+		}
+		clock.Set(time.Date(2026, 12, 3, 8, 30, 0, 0, time.UTC))
+		view, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinScheduleStart: ptrString("08:21")})
+		if err != nil || view.CheckinTodayPlanTime != "" {
+			t.Fatalf("cutoff=%+v %v", view, err)
+		}
+		if err := app.close(); err != nil {
+			t.Fatal(err)
+		}
+		app = newCheckinTickTestApplication(t, dir, &testCheckinExecutor{}, clock)
+		got, err = app.state(t.Context())
+		if err != nil || got.Settings.CheckinTodayPlanTime != "" {
+			t.Fatalf("empty restart=%+v %v", got.Settings, err)
+		}
+		clock.Set(clock.Now().AddDate(0, 0, 1))
+		got, err = app.state(t.Context())
+		if err != nil || got.Settings.CheckinTodayPlanTime == "" {
+			t.Fatalf("next day=%+v %v", got.Settings, err)
+		}
+	})
+	t.Run("inherited timezone and transaction rollback", func(t *testing.T) {
+		clock := &testClock{now: time.Date(2026, 12, 3, 7, 0, 0, 0, time.UTC)}
+		app := newCheckinTickTestApplication(t, t.TempDir(), &testCheckinExecutor{}, clock)
+		configureDailyCheckin(t, app, "08:30", "08:30", "")
+		for _, tc := range []struct {
+			update       SettingsUpdate
+			zone, minute string
+		}{
+			{SettingsUpdate{UsageTimezone: ptrString("UTC")}, "UTC", "08:30"},
+			{SettingsUpdate{CleanupTimezone: ptrString("Asia/Tokyo")}, "Asia/Tokyo", ""},
+			{SettingsUpdate{CleanupTimezone: ptrString("")}, "UTC", "08:30"},
+		} {
+			got, err := app.updateSettings(t.Context(), tc.update)
+			if err != nil || got.CheckinEffectiveTimezone != tc.zone || got.CheckinTodayPlanTime != tc.minute {
+				t.Fatalf("inherit=%+v err=%v", got, err)
+			}
+		}
+		if _, err := app.store.db.Exec(`CREATE TRIGGER reject_new_plan BEFORE UPDATE ON checkin_daily BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinTimezone: ptrString("Asia/Tokyo"), CheckinScheduleStart: ptrString("08:20")}); err == nil {
+			t.Fatal("write failure hidden")
+		}
+		got, err := app.state(t.Context())
+		if err != nil || got.Settings.CheckinTimezone != "" || got.Settings.CheckinScheduleStart != "08:30" || got.Settings.CheckinTodayPlanTime != "08:30" {
+			t.Fatalf("not rolled back=%+v err=%v", got.Settings, err)
+		}
+	})
+	t.Run("completed date survives timezone switch back", func(t *testing.T) {
+		clock := &testClock{now: time.Date(2026, 12, 3, 9, 39, 10, 0, time.UTC)}
+		exec := &testCheckinExecutor{}
+		app := newCheckinTickTestApplication(t, t.TempDir(), exec, clock)
+		addDailyCheckinSite(t, app)
+		configureDailyCheckin(t, app, "23:40", "23:41", "Pacific/Honolulu")
+		if _, err := app.store.db.Exec(`UPDATE checkin_daily SET planned_minute='23:40' WHERE local_date='2026-12-02'`); err != nil {
+			t.Fatal(err)
+		}
+		clock.Set(time.Date(2026, 12, 3, 9, 40, 10, 0, time.UTC))
+		done, ran := app.runCheckinTick()
+		if !ran {
+			t.Fatal("first date omitted")
+		}
+		waitDone(t, done)
+		got, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinTimezone: ptrString("Pacific/Kiritimati")})
+		if err != nil || got.CheckinTodayPlanTime != "23:41" {
+			t.Fatalf("new date=%+v %v", got, err)
+		}
+		clock.Set(time.Date(2026, 12, 3, 9, 41, 10, 0, time.UTC))
+		done, ran = app.runCheckinTick()
+		if !ran {
+			t.Fatal("second date omitted")
+		}
+		waitDone(t, done)
+		got, err = app.updateSettings(t.Context(), SettingsUpdate{CheckinTimezone: ptrString("Pacific/Honolulu"), CheckinScheduleEnd: ptrString("23:42")})
+		if err != nil || got.CheckinTodayPlanTime != "" {
+			t.Fatalf("consumed switch=%+v %v", got, err)
+		}
+		clock.Set(time.Date(2026, 12, 3, 9, 42, 10, 0, time.UTC))
+		if _, ran := app.runCheckinTick(); ran {
+			t.Fatal("completed date restarted")
+		}
+		assertDailyConsumed(t, app, "2026-12-02", true)
+		assertDailyConsumed(t, app, "2026-12-03", true)
+		if exec.callCount.Load() != 2 {
+			t.Fatalf("calls=%d", exec.callCount.Load())
+		}
+	})
+}
+
+func ptrString(value string) *string { return &value }
 
 type testClock struct {
 	mu  sync.Mutex
@@ -1023,177 +1328,202 @@ func (c *testClock) Set(t time.Time) {
 	c.mu.Unlock()
 }
 
-func TestCheckinSchedulerMultiTimesAndSameMinuteDedupeAcrossRestart(t *testing.T) {
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	shanghai, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		t.Fatal(err)
+func TestCheckinDailyClaimAndRestart(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		t.Run(fmt.Sprint(interrupted), func(t *testing.T) {
+			clock := &testClock{now: time.Date(2026, 12, 3, 8, 29, 0, 0, time.UTC)}
+			exec := &testCheckinExecutor{resultFn: func(site CheckinSiteSecret, _ string) CheckinResult {
+				return CheckinResult{SiteID: site.ID, Status: checkinStatusFailed}
+			}}
+			if interrupted {
+				exec.release = make(chan struct{})
+				exec.started = make(chan CheckinSiteSecret, 1)
+			}
+			dir := t.TempDir()
+			app := newCheckinTickTestApplication(t, dir, exec, clock)
+			id := addDailyCheckinSite(t, app)
+			configureDailyCheckin(t, app, "08:30", "08:35", "UTC")
+			if _, err := app.store.db.Exec(`UPDATE checkin_daily SET planned_minute='08:30'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, ran := app.runCheckinTick(); ran || exec.callCount.Load() != 0 {
+				t.Fatal("early batch")
+			}
+			clock.Set(time.Date(2026, 12, 3, 8, 30, 5, 0, time.UTC))
+			done, ran := app.runCheckinTick()
+			if !ran {
+				t.Fatal("batch omitted")
+			}
+			assertDailyConsumed(t, app, "2026-12-03", true)
+			if interrupted {
+				select {
+				case <-exec.started:
+				case <-time.After(2 * time.Second):
+					t.Fatal("worker not entered")
+				}
+				logs, err := app.store.checkinLogs(t.Context(), "", 50, 0)
+				if err != nil || len(logs) != 0 {
+					t.Fatalf("pre-result logs=%v err=%v", logs, err)
+				}
+				if _, err := app.store.db.Exec(`CREATE TRIGGER reject_result BEFORE INSERT ON checkin_logs BEGIN SELECT RAISE(ABORT,'interrupted'); END;`); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				waitDone(t, done)
+			}
+			if err := app.close(); err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, done)
+			exec2 := &testCheckinExecutor{resultFn: func(site CheckinSiteSecret, _ string) CheckinResult {
+				return CheckinResult{SiteID: site.ID, Status: checkinStatusAlreadyCheckedIn}
+			}}
+			clock.Set(time.Date(2026, 12, 3, 8, 31, 10, 0, time.UTC))
+			app2 := newCheckinTickTestApplication(t, dir, exec2, clock)
+			if interrupted {
+				if _, err := app2.store.db.Exec(`DROP TRIGGER reject_result`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, ran := app2.runCheckinTick(); ran {
+				t.Fatal("restart reopened daily round")
+			}
+			// 自动认领不占手动分钟；手动不改变自动日期记录。
+			_, manual, err := app2.startCheckinWithDone(t.Context(), []string{id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, manual)
+			if _, _, err := app2.startCheckinWithDone(t.Context(), []string{id}); !errors.Is(err, errCheckinSameMinute) {
+				t.Fatalf("manual dedupe=%v", err)
+			}
+			assertDailyConsumed(t, app2, "2026-12-03", true)
+			inputs := []ProviderInput{testProviderInput(1, "one"), testProviderInput(2, "two")}
+			if _, err := app2.replaceProviders(t.Context(), inputs); err != nil {
+				t.Fatal(err)
+			}
+			sites, _ := app2.store.checkinSiteViews(t.Context())
+			enabled, token := true, "new-site-token"
+			for _, s := range sites {
+				if s.ID != id {
+					if _, err := app2.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: s.ID, Enabled: &enabled, Token: &token}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, ran := app2.runCheckinTick(); ran {
+				t.Fatal("new site reopened consumed round")
+			}
+			clock.Set(time.Date(2026, 12, 4, 8, 35, 10, 0, time.UTC))
+			next, ran := app2.runCheckinTick()
+			if !ran {
+				t.Fatal("next day omitted")
+			}
+			waitDone(t, next)
+			if exec2.callCount.Load() != 3 {
+				t.Fatalf("manual + next day calls=%d want 3", exec2.callCount.Load())
+			}
+		})
 	}
-
-	release := make(chan struct{})
-	exec1 := &testCheckinExecutor{release: release, started: make(chan CheckinSiteSecret, 4)}
-	clock1 := &testClock{now: time.Date(2026, 12, 3, 8, 29, 0, 0, shanghai)}
-	app1, err := newApplicationWithDeps(dataDir, &testProber{}, exec1, clock1.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedApp1 := false
-	t.Cleanup(func() {
-		if !closedApp1 {
-			_ = app1.close()
+	t.Run("no eligible sites keeps round", func(t *testing.T) {
+		clock := &testClock{now: time.Date(2026, 12, 3, 8, 29, 0, 0, time.UTC)}
+		exec := &testCheckinExecutor{}
+		app := newCheckinTickTestApplication(t, t.TempDir(), exec, clock)
+		configureDailyCheckin(t, app, "08:30", "08:30", "UTC")
+		clock.Set(time.Date(2026, 12, 3, 8, 30, 10, 0, time.UTC))
+		if _, ran := app.runCheckinTick(); ran {
+			t.Fatal("empty batch started")
 		}
+		assertDailyConsumed(t, app, "2026-12-03", false)
+		addDailyCheckinSite(t, app)
+		done, ran := app.runCheckinTick()
+		if !ran {
+			t.Fatal("new eligible site omitted")
+		}
+		waitDone(t, done)
+		assertDailyConsumed(t, app, "2026-12-03", true)
 	})
-
-	if _, err := app1.replaceProviders(ctx, []ProviderInput{
-		{SourceType: "codex-api-key", SourceRef: "r1", Name: "Site1", BaseURL: "https://sched1.example.com", APIKey: "sk-1"},
-		{SourceType: "codex-api-key", SourceRef: "r2", Name: "Site2", BaseURL: "https://sched2.example.com", APIKey: "sk-2"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	sites, _ := app1.store.checkinSiteViews(ctx)
-	var site1ID, site2ID string
-	for _, s := range sites {
-		if s.Origin == "https://sched1.example.com" {
-			site1ID = s.ID
-		} else {
-			site2ID = s.ID
-		}
-	}
-	en := true
-	tok1 := "tok-sched-1"
-	if _, err := app1.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: site1ID, Enabled: &en, Token: &tok1}); err != nil {
-		t.Fatal(err)
-	}
-	autoTrue := true
-	times := []string{"08:30", "12:05"}
-	tz := "Asia/Shanghai"
-	if _, err := app1.updateSettings(ctx, SettingsUpdate{
-		CheckinAutoEnabled:   &autoTrue,
-		CheckinScheduleTimes: &times,
-		CheckinTimezone:      &tz,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, ran := app1.runCheckinTick(clock1.Now()); ran || exec1.callCount.Load() != 0 {
-		t.Fatalf("08:29 unexpectedly triggered: ran=%v calls=%d", ran, exec1.callCount.Load())
-	}
-
-	if _, ran := app1.runCheckinTick(time.Date(2026, 12, 3, 8, 30, 5, 0, shanghai)); !ran {
-		t.Fatal("08:30:05 did not trigger")
-	}
-	select {
-	case <-exec1.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("scheduled checkin did not enter executor")
-	}
-	if err := app1.close(); err != nil {
-		t.Fatalf("app1.close() during blocked checkin error = %v", err)
-	}
-	closedApp1 = true
-
-	exec2 := &testCheckinExecutor{}
-	clock2 := &testClock{now: time.Date(2026, 12, 3, 8, 30, 20, 0, shanghai)}
-	app2, err := newApplicationWithDeps(dataDir, &testProber{}, exec2, clock2.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := app2.close(); err != nil {
-			t.Errorf("app2.close() error = %v", err)
-		}
-	})
-
-	if _, ran := app2.runCheckinTick(clock2.Now()); ran || exec2.callCount.Load() != 0 {
-		t.Fatalf("restart within same minute re-fired site1: ran=%v calls=%d", ran, exec2.callCount.Load())
-	}
-	if _, ran := app2.runCheckinTick(clock2.Now().Add(20 * time.Second)); ran || exec2.callCount.Load() != 0 {
-		t.Fatalf("second tick within same minute re-fired: ran=%v calls=%d", ran, exec2.callCount.Load())
-	}
-
-	if _, done, err := app2.startCheckinWithDone(ctx, "manual", []string{site1ID}, ""); err == nil || done != nil {
-		t.Fatal("manual run after restart reused the automatic run's minute")
-	}
-
-	tok2 := "tok-sched-2"
-	if _, err := app2.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: site2ID, Enabled: &en, Token: &tok2}); err != nil {
-		t.Fatal(err)
-	}
-	tickNewSiteDone, ran := app2.runCheckinTick(clock2.Now().Add(25 * time.Second))
-	if !ran || tickNewSiteDone == nil {
-		t.Fatal("newly enabled site2 in same minute did not trigger")
-	}
-	waitDone(t, tickNewSiteDone)
-	if exec2.callCount.Load() != 1 {
-		t.Fatalf("callCount after site2 = %d, want 1", exec2.callCount.Load())
-	}
-	clock2.Set(clock2.Now().Add(time.Minute))
-	_, manualDone, err := app2.startCheckinWithDone(ctx, "manual", []string{site1ID}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitDone(t, manualDone)
-	if _, _, err := app2.startCheckinWithDone(ctx, "manual", []string{site1ID}, ""); err == nil {
-		t.Fatal("second manual run reused the same minute")
-	}
-
-	clock2.Set(time.Date(2026, 12, 3, 12, 5, 10, 0, shanghai))
-	slot2Done, ran := app2.runCheckinTick(clock2.Now())
-	if !ran || slot2Done == nil {
-		t.Fatal("12:05:10 did not trigger")
-	}
-	waitDone(t, slot2Done)
-	if exec2.callCount.Load() != 4 {
-		t.Fatalf("callCount after 12:05 slot = %d, want 4", exec2.callCount.Load())
-	}
 }
 
 func TestCheckinPreparationFailureKeepsMinuteAvailable(t *testing.T) {
-	for _, field := range []string{"proxy_cipher", "token_cipher", "refresh_token_cipher"} {
+	for _, field := range []string{"proxy_cipher", "token_cipher", "refresh_token_cipher", "claim_sql", "cancel", "past_end"} {
 		t.Run(field, func(t *testing.T) {
-			ctx := t.Context()
+			clock := &testClock{now: time.Date(2026, 12, 3, 8, 29, 0, 0, time.UTC)}
 			exec := &testCheckinExecutor{}
-			app := newTestApplicationWithDeps(t, &testProber{}, exec, nil)
-			if _, err := app.replaceProviders(ctx, []ProviderInput{testProviderInput(1, "one")}); err != nil {
+			app := newCheckinTickTestApplication(t, t.TempDir(), exec, clock)
+			id := addDailyCheckinSite(t, app)
+			refresh := "fixture-refresh"
+			if _, err := app.updateCheckinSite(t.Context(), CheckinSiteUpdate{SiteID: id, RefreshToken: &refresh}); err != nil {
 				t.Fatal(err)
 			}
-			sites, err := app.store.checkinSiteViews(ctx)
-			if err != nil || len(sites) != 1 {
-				t.Fatalf("sites=%d err=%v", len(sites), err)
-			}
-			enabled, token := true, "fixture-token"
-			if _, err := app.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: sites[0].ID, Enabled: &enabled, Token: &token}); err != nil {
-				t.Fatal(err)
-			}
-			table := "providers"
-			if field != "proxy_cipher" {
-				table = "checkin_sites"
+			configureDailyCheckin(t, app, "08:30", "08:30", "UTC")
+			clock.Set(time.Date(2026, 12, 3, 8, 30, 10, 0, time.UTC))
+			table := "checkin_sites"
+			if field == "proxy_cipher" {
+				table = "providers"
 			}
 			var original []byte
-			if err := app.store.db.QueryRow("SELECT " + field + " FROM " + table).Scan(&original); err != nil {
-				t.Fatal(err)
+			switch field {
+			case "claim_sql":
+				if _, err := app.store.db.Exec(`CREATE TRIGGER reject_claim BEFORE UPDATE OF auto_consumed ON checkin_daily BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+					t.Fatal(err)
+				}
+			case "cancel":
+				app.cancel()
+			case "past_end":
+				calls := 0
+				app.nowFunc = func() time.Time {
+					calls++
+					switch calls {
+					case 1:
+						return clock.Now()
+					case 2:
+						return clock.Now().Add(time.Minute)
+					default:
+						t.Fatal("unbounded clock consumption")
+						return time.Time{}
+					}
+				}
+			default:
+				if err := app.store.db.QueryRow("SELECT " + field + " FROM " + table).Scan(&original); err != nil {
+					t.Fatal(err)
+				}
+				if field == "refresh_token_cipher" && len(original) == 0 {
+					t.Fatal("refresh failure fixture is empty")
+				}
+				if _, err := app.store.db.Exec("UPDATE " + table + " SET " + field + "=X'01'"); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if _, err := app.store.db.Exec("UPDATE " + table + " SET " + field + "=X'01'"); err != nil {
-				t.Fatal(err)
+			if _, ran := app.runCheckinTick(); ran {
+				t.Fatal("preparation failure started batch")
 			}
-			const slot = "2026-12-03 08:30"
-			if _, _, err := app.startCheckinWithDone(ctx, "auto", nil, slot); err == nil {
-				t.Fatal("expected invalid ciphertext to prevent batch start")
-			}
+			assertDailyConsumed(t, app, "2026-12-03", false)
 			if exec.callCount.Load() != 0 {
-				t.Fatal("network request started before preparation succeeded")
+				t.Fatal("request before successful preparation")
 			}
-			if _, err := app.store.db.Exec("UPDATE "+table+" SET "+field+"=?", original); err != nil {
-				t.Fatal(err)
+			switch field {
+			case "claim_sql":
+				if _, err := app.store.db.Exec(`DROP TRIGGER reject_claim`); err != nil {
+					t.Fatal(err)
+				}
+			case "cancel":
+				app.ctx, app.cancel = context.WithCancel(context.Background())
+			case "past_end":
+				app.nowFunc = clock.Now
+				clock.Set(clock.Now().AddDate(0, 0, 1))
+			default:
+				if _, err := app.store.db.Exec("UPDATE "+table+" SET "+field+"=?", original); err != nil {
+					t.Fatal(err)
+				}
 			}
-			_, done, err := app.startCheckinWithDone(ctx, "auto", nil, slot)
-			if err != nil {
-				t.Fatalf("same-minute retry after repair: %v", err)
+			done, ran := app.runCheckinTick()
+			if !ran {
+				t.Fatal("repaired retry omitted")
 			}
 			waitDone(t, done)
 			if exec.callCount.Load() != 1 {
-				t.Fatalf("requests=%d, want 1", exec.callCount.Load())
+				t.Fatalf("requests=%d", exec.callCount.Load())
 			}
 		})
 	}
@@ -1252,7 +1582,7 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 		for _, nonSuccess := range []string{checkinStatusAlreadyCheckedIn, checkinStatusTokenExpired, checkinStatusFailed} {
 			clock.Set(clock.Now().Add(time.Minute))
 			statusToReturn.Store(nonSuccess)
-			_, done, err := app.startCheckinWithDone(ctx, "manual", []string{assocSiteID}, "")
+			_, done, err := app.startCheckinWithDone(ctx, []string{assocSiteID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1265,7 +1595,7 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 
 		clock.Set(clock.Now().Add(time.Minute))
 		statusToReturn.Store(checkinStatusSuccess)
-		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{assocSiteID}, "")
+		_, done, err := app.startCheckinWithDone(ctx, []string{assocSiteID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1328,7 +1658,7 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 			t.Fatal("initial refresh did not start")
 		}
 
-		_, checkinDone, err := app.startCheckinWithDone(ctx, "manual", []string{qSiteID}, "")
+		_, checkinDone, err := app.startCheckinWithDone(ctx, []string{qSiteID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1557,7 +1887,7 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 			getBody.Store(step.get)
 			postBody.Store(step.post)
 			clock.Set(clock.Now().Add(time.Minute))
-			_, done, err := app.startCheckinWithDone(ctx, "manual", []string{siteID}, "")
+			_, done, err := app.startCheckinWithDone(ctx, []string{siteID})
 			if err != nil {
 				t.Fatalf("%s startCheckin error = %v", step.name, err)
 			}
@@ -1579,7 +1909,7 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 		// already_checked_in counts as non-refreshing success.
 		getBody.Store(`{"today":true}`)
 		clock.Set(clock.Now().Add(time.Minute))
-		_, done, err := app.startCheckinWithDone(ctx, "manual", []string{siteID}, "")
+		_, done, err := app.startCheckinWithDone(ctx, []string{siteID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1596,7 +1926,7 @@ func TestCheckinSuccessTriggersFollowupBalanceRefreshEvenWhenBatchRunning(t *tes
 		getBody.Store(`{"today":false,"enabled":true,"full":false}`)
 		postBody.Store(`{"result":"claimed","reward":0.5}`)
 		clock.Set(clock.Now().Add(time.Minute))
-		_, done, err = app.startCheckinWithDone(ctx, "manual", []string{siteID}, "")
+		_, done, err = app.startCheckinWithDone(ctx, []string{siteID})
 		if err != nil {
 			t.Fatal(err)
 		}

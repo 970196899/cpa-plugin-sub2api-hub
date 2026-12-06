@@ -181,7 +181,7 @@ func (e sub2APICheckinExecutor) Execute(ctx context.Context, site CheckinSiteSec
 		if err != nil {
 			message := "check-in token refresh: " + safeCheckinError(ctx, err)
 			if expired {
-				message = "check-in refresh token expired (HTTP 400/401)"
+				message = "checkin_refresh_token_rejected"
 			}
 			return &checkinRefreshFailure{expired: expired, message: message}
 		}

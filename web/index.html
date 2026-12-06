@@ -34,7 +34,7 @@
     button,input,select{font:inherit}button{cursor:pointer}.hidden{display:none!important}
     h1,h2,h3,h4,p{margin-top:0}h2{font-size:18px;line-height:1.25;margin-bottom:0}h3{font-size:15px;margin-bottom:0}h4{font-size:13px;margin:0 0 12px;color:var(--text-secondary)}
     label{display:block;font-weight:600;margin-bottom:6px}
-    input[type=text],input[type=password],input[type=number],input[type=search],select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg-secondary);color:var(--text);padding:0 12px;outline:none;transition:border-color .15s,box-shadow .15s}
+    input[type=text],input[type=password],input[type=number],input[type=search],input[type=time],select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg-secondary);color:var(--text);padding:0 12px;outline:none;transition:border-color .15s,box-shadow .15s}
     input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}input::placeholder{color:var(--text-tertiary)}
     input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
     .btn{min-height:38px;border:1px solid var(--line);border-radius:6px;background:var(--bg-tertiary);color:var(--text);padding:8px 14px;font-weight:600;white-space:nowrap;transition:background-color .15s,border-color .15s,color .15s,transform .12s}
@@ -70,7 +70,13 @@
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
     .detail-view-tabs>.detail-view-tab:hover:not(:disabled),.detail-view-tabs>.detail-view-tab:active:not(:disabled){border-color:transparent!important;border-bottom-color:transparent!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab[aria-selected=true],.detail-view-tabs>.detail-view-tab[aria-selected=true]:hover:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:active:not(:disabled),.detail-view-tabs>.detail-view-tab[aria-selected=true]:focus-visible{border-color:transparent!important;border-bottom-color:var(--tab-active-border)!important;background:transparent!important;color:var(--text)!important;box-shadow:none!important}.detail-view-tabs>.detail-view-tab:focus-visible{outline:2px solid var(--info)!important;outline-offset:2px}
     .cleanup-provider-group{margin:14px 0}.cleanup-provider-heading{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-provider-group>.cleanup-provider-option{margin-bottom:10px}.cleanup-mode-group{min-width:0;margin:14px 0;padding:0;border:0}.cleanup-mode-group legend{margin-bottom:8px;color:var(--text-secondary);font-size:12px;font-weight:650}.cleanup-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.cleanup-mode-option{display:flex;align-items:center;gap:7px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--monitor-border);border-radius:6px;background:var(--monitor-card);font-size:12px;font-weight:500}.cleanup-mode-option:has(input:checked){border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 7%,var(--monitor-card))}
-    .checkin-settings-grid{display:grid;grid-template-columns:minmax(220px,1.2fr) minmax(220px,1fr) auto;gap:12px;align-items:end;margin-top:12px}
+    .checkin-settings-grid{display:grid;grid-template-columns:minmax(250px,1.2fr) minmax(220px,1fr) auto;gap:12px;align-items:end;margin-top:12px}
+    .checkin-time-range{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end}
+    .checkin-time-range input{min-width:0}
+    .checkin-refresh-field{position:relative}
+    .checkin-refresh-field label{display:inline-block}
+    .checkin-token-help{color:var(--muted);cursor:help}
+    .checkin-token-help:is(:hover,:focus)::after{content:attr(aria-label);position:absolute;inset-inline:0;bottom:100%;z-index:2;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:12px;overflow-wrap:anywhere}
     .checkin-site-list{display:grid;gap:14px;margin-bottom:28px}
     .checkin-site-card{background:var(--monitor-card);border:1px solid var(--monitor-border-strong);border-radius:8px;padding:18px 20px}
     .checkin-site-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--monitor-border)}
@@ -225,10 +231,11 @@
             <span id="checkinEffectiveTz" class="muted small"></span>
           </div>
           <div class="toggle-row"><input id="checkinAutoEnabled" type="checkbox"><label for="checkinAutoEnabled" data-i18n="checkin.autoEnabled">启用每日定时自动签到</label></div>
+          <p class="muted small"><span data-i18n="checkin.todayPlan">今日计划签到时间</span> <output id="checkinTodayPlan">—</output></p>
           <div class="checkin-settings-grid">
-            <div>
-              <label for="checkinScheduleTimes" data-i18n="checkin.scheduleTimes">每日巡检时刻（24小时制 HH:MM，逗号或换行分隔）</label>
-              <input id="checkinScheduleTimes" type="text" autocomplete="off" spellcheck="false" placeholder="08:30, 12:05">
+            <div class="checkin-time-range">
+              <div><label for="checkinScheduleStart" data-i18n="checkin.scheduleStart">开始时间</label><input id="checkinScheduleStart" type="time" step="60"></div>
+              <div><label for="checkinScheduleEnd" data-i18n="checkin.scheduleEnd">结束时间</label><input id="checkinScheduleEnd" type="time" step="60"></div>
             </div>
             <div>
               <label for="checkinTimezone" data-i18n="checkin.timezone">执行时区（留空沿用数据清理 / 用量统计 / 服务器时区）</label>
@@ -542,7 +549,9 @@
       "checkin.runAll": "一键全部签到",
       "checkin.settingsTitle": "定时巡检设置",
       "checkin.autoEnabled": "启用每日定时自动签到",
-      "checkin.scheduleTimes": "每日巡检时刻（24小时制 HH:MM，逗号或换行分隔）",
+      "checkin.scheduleStart": "开始时间",
+      "checkin.scheduleEnd": "结束时间",
+      "checkin.todayPlan": "今日计划签到时间",
       "checkin.timezone": "执行时区（留空沿用数据清理 / 用量统计 / 服务器时区）",
       "checkin.timezonePlaceholder": "留空自动沿用，例如 Asia/Shanghai",
       "checkin.effectiveTimezone": "当前生效时区：{tz}",
@@ -565,6 +574,8 @@
       "checkin.detectedLabel": "已识别：{protocol}",
       "checkin.detectedUnknown": "待首次探测",
       "checkin.refreshTokenLabel": "刷新令牌（可选）",
+      "checkin.refreshTokenPrivateHint": "请在无痕或隐私窗口登录站点获取独立的刷新令牌。复制后直接关闭窗口，不要点击退出登录。",
+      "checkin.refreshTokenRejected": "刷新令牌可能因网页重新登录而失效，或已过期；请在无痕或隐私窗口重新获取。",
       "checkin.refreshTokenPlaceholder": "粘贴刷新令牌后自动加密保存",
       "checkin.refreshTokenConfigured": "已配置 {hint}（输入新值可替换）",
       "checkin.clearRefreshToken": "清除刷新令牌",
@@ -599,7 +610,8 @@
       "checkin.tableMessage": "详情",
       "checkin.triggerManual": "手动",
       "checkin.triggerAuto": "定时",
-      "checkin.errorScheduleTimes": "请至少输入一个有效时刻，使用 24 小时制 HH:MM",
+      "checkin.errorScheduleTime": "开始和结束时间必须使用 24 小时制 HH:MM",
+      "checkin.errorScheduleRange": "开始时间不能晚于结束时间",
       "checkin.errorTokenRequired": "请至少输入登录令牌或刷新令牌中的一项",
       "checkin.errorAlreadyRunning": "已有签到任务正在运行，请稍候"
     },
@@ -870,7 +882,9 @@
       "checkin.runAll": "一鍵全部簽到",
       "checkin.settingsTitle": "定時巡檢設定",
       "checkin.autoEnabled": "啟用每日定時自動簽到",
-      "checkin.scheduleTimes": "每日巡檢時刻（24小時制 HH:MM，逗號或換行分隔）",
+      "checkin.scheduleStart": "開始時間",
+      "checkin.scheduleEnd": "結束時間",
+      "checkin.todayPlan": "今日計劃簽到時間",
       "checkin.timezone": "執行時區（留空沿用資料清理 / 用量統計 / 伺服器時區）",
       "checkin.timezonePlaceholder": "留空自動沿用，例如 Asia/Shanghai",
       "checkin.effectiveTimezone": "目前生效時區：{tz}",
@@ -893,6 +907,8 @@
       "checkin.detectedLabel": "已識別：{protocol}",
       "checkin.detectedUnknown": "待首次探測",
       "checkin.refreshTokenLabel": "更新權杖（選填）",
+      "checkin.refreshTokenPrivateHint": "請在無痕或私密視窗登入站點，取得獨立的更新權杖。複製後直接關閉視窗，不要點選登出。",
+      "checkin.refreshTokenRejected": "更新權杖可能因網頁重新登入而失效，或已過期；請在無痕或私密視窗重新取得。",
       "checkin.refreshTokenPlaceholder": "貼上更新權杖後自動加密儲存",
       "checkin.refreshTokenConfigured": "已設定 {hint}（輸入新值可取代）",
       "checkin.clearRefreshToken": "清除更新權杖",
@@ -927,7 +943,8 @@
       "checkin.tableMessage": "詳情",
       "checkin.triggerManual": "手動",
       "checkin.triggerAuto": "定時",
-      "checkin.errorScheduleTimes": "請至少輸入一個有效時刻，使用 24 小時制 HH:MM",
+      "checkin.errorScheduleTime": "開始和結束時間必須使用 24 小時制 HH:MM",
+      "checkin.errorScheduleRange": "開始時間不能晚於結束時間",
       "checkin.errorTokenRequired": "請至少輸入登入權杖或更新權杖其中一項",
       "checkin.errorAlreadyRunning": "已有簽到工作正在執行，請稍候"
     },
@@ -1198,7 +1215,9 @@
       "checkin.runAll": "Check in all",
       "checkin.settingsTitle": "Scheduled Check-in Settings",
       "checkin.autoEnabled": "Enable daily scheduled check-in",
-      "checkin.scheduleTimes": "Daily run times (24-hour HH:MM, comma or newline separated)",
+      "checkin.scheduleStart": "Start time",
+      "checkin.scheduleEnd": "End time",
+      "checkin.todayPlan": "Today's planned check-in",
       "checkin.timezone": "Execution timezone (leave blank to inherit cleanup / usage / server timezone)",
       "checkin.timezonePlaceholder": "Auto fallback, e.g. Asia/Shanghai",
       "checkin.effectiveTimezone": "Active timezone: {tz}",
@@ -1221,6 +1240,8 @@
       "checkin.detectedLabel": "Detected: {protocol}",
       "checkin.detectedUnknown": "Pending detection",
       "checkin.refreshTokenLabel": "Refresh token (optional)",
+      "checkin.refreshTokenPrivateHint": "Sign in using a private window to get a separate refresh token. Copy it, then close the window without signing out.",
+      "checkin.refreshTokenRejected": "The refresh token may have expired or been invalidated by signing in again. Get a new token in a private window.",
       "checkin.refreshTokenPlaceholder": "Paste a refresh token to save it encrypted automatically",
       "checkin.refreshTokenConfigured": "Configured {hint} (enter a new value to replace)",
       "checkin.clearRefreshToken": "Clear refresh token",
@@ -1255,7 +1276,8 @@
       "checkin.tableMessage": "Message",
       "checkin.triggerManual": "Manual",
       "checkin.triggerAuto": "Scheduled",
-      "checkin.errorScheduleTimes": "Enter at least one valid time in 24-hour HH:MM format",
+      "checkin.errorScheduleTime": "Enter the start and end times in 24-hour HH:MM format",
+      "checkin.errorScheduleRange": "The start time cannot be later than the end time",
       "checkin.errorTokenRequired": "Enter at least a login token or a refresh token",
       "checkin.errorAlreadyRunning": "A check-in task is already running"
     },
@@ -1526,7 +1548,9 @@
       "checkin.runAll": "Отметить все",
       "checkin.settingsTitle": "Настройки расписания",
       "checkin.autoEnabled": "Включить ежедневную отметку по расписанию",
-      "checkin.scheduleTimes": "Время запуска (24-часовой формат HH:MM через запятую или с новой строки)",
+      "checkin.scheduleStart": "Время начала",
+      "checkin.scheduleEnd": "Время окончания",
+      "checkin.todayPlan": "Время отметки на сегодня",
       "checkin.timezone": "Часовой пояс (пусто — как в очистке / статистике / на сервере)",
       "checkin.timezonePlaceholder": "По умолчанию, например Asia/Shanghai",
       "checkin.effectiveTimezone": "Действующий часовой пояс: {tz}",
@@ -1549,6 +1573,8 @@
       "checkin.detectedLabel": "Определён: {protocol}",
       "checkin.detectedUnknown": "Ожидает определения",
       "checkin.refreshTokenLabel": "Токен обновления (необязательно)",
+      "checkin.refreshTokenPrivateHint": "Войдите на сайт в приватном окне, чтобы получить отдельный токен обновления. Скопируйте его и закройте окно, не выходя из аккаунта.",
+      "checkin.refreshTokenRejected": "Срок действия токена обновления мог истечь, либо он стал недействительным после повторного входа. Получите новый токен в приватном окне.",
       "checkin.refreshTokenPlaceholder": "Вставьте токен обновления для автоматического сохранения в зашифрованном виде",
       "checkin.refreshTokenConfigured": "Настроен {hint} (введите новое значение для замены)",
       "checkin.clearRefreshToken": "Очистить токен обновления",
@@ -1583,7 +1609,8 @@
       "checkin.tableMessage": "Сообщение",
       "checkin.triggerManual": "Вручную",
       "checkin.triggerAuto": "По расписанию",
-      "checkin.errorScheduleTimes": "Укажите хотя бы одно время в 24-часовом формате ЧЧ:ММ",
+      "checkin.errorScheduleTime": "Укажите время начала и окончания в 24-часовом формате ЧЧ:ММ",
+      "checkin.errorScheduleRange": "Время начала не может быть позже времени окончания",
       "checkin.errorTokenRequired": "Введите токен входа или токен обновления",
       "checkin.errorAlreadyRunning": "Задача отметки уже выполняется"
     }
@@ -3381,29 +3408,42 @@
     // @checkin-helpers:start
     const CHECKIN_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-    function parseScheduleTimesInput(raw) {
-      const text = String(raw || '').trim();
-      if (!text) {
-        const err = new Error('schedule times are required');
-        err.i18nKey = 'checkin.errorScheduleTimes';
-        throw err;
+    function parseCheckinScheduleRange(start, end) {
+      if (![start, end].every(value => typeof value === 'string' && value.length === 5 && CHECKIN_TIME_PATTERN.test(value))) {
+        throw Object.assign(new Error('invalid check-in time'), { i18nKey: 'checkin.errorScheduleTime' });
       }
-      const tokens = text.split(/[\s,，;；\r\n、]+/).map(item => item.trim()).filter(Boolean);
-      if (!tokens.length) {
-        const err = new Error('at least one schedule time is required');
-        err.i18nKey = 'checkin.errorScheduleTimes';
-        throw err;
+      if (start > end) {
+        throw Object.assign(new Error('invalid check-in time range'), { i18nKey: 'checkin.errorScheduleRange' });
       }
-      const seen = new Set();
-      for (const item of tokens) {
-        if (!CHECKIN_TIME_PATTERN.test(item)) {
-          const err = new Error(`invalid check-in time: ${item}`);
-          err.i18nKey = 'checkin.errorScheduleTimes';
-          throw err;
-        }
-        seen.add(item);
+      return { start, end };
+    }
+
+    function createSettingsWriter({ currentGeneration, isCurrent, bumpStateVersion, put, commit }) {
+      let tail = Promise.resolve();
+      let pending = 0;
+      function save(payload) {
+        const generation = currentGeneration();
+        const body = JSON.stringify(payload);
+        pending++;
+        bumpStateVersion();
+        const operation = tail.then(async () => {
+          if (!isCurrent(generation)) return;
+          try {
+            const updated = await put(body);
+            if (!isCurrent(generation)) return;
+            commit(updated);
+            return updated;
+          } catch (error) {
+            if (isCurrent(generation)) throw error;
+          }
+        }).finally(() => {
+          pending--;
+          bumpStateVersion();
+        });
+        tail = operation.catch(() => {});
+        return operation;
       }
-      return [...seen].sort();
+      return { save, isBusy: () => pending > 0 };
     }
 
     function resolveEffectiveCheckinTimezone(settings) {
@@ -3627,6 +3667,9 @@
 
     function checkinMessageKey(message) {
       switch (String(message || '').trim()) {
+        case 'checkin_refresh_token_rejected':
+        case 'check-in refresh token expired (HTTP 400/401)':
+          return 'checkin.refreshTokenRejected';
         case 'zz_checkin_paused':
           return 'checkin.statusPaused';
         case 'zz_quota_full':
@@ -3679,23 +3722,14 @@
         deps.setLogs?.([]);
       }
 
-      async function saveSettings({ enabled, scheduleTimesText, timezone }) {
-        const scheduleTimes = parseScheduleTimesInput(scheduleTimesText);
-        const payload = {
+      async function saveSettings({ enabled, scheduleStart, scheduleEnd, timezone }) {
+        const { start, end } = parseCheckinScheduleRange(scheduleStart, scheduleEnd);
+        return deps.writeSettings({
           checkin_auto_enabled: Boolean(enabled),
-          checkin_schedule_times: scheduleTimes,
+          checkin_schedule_start: start,
+          checkin_schedule_end: end,
           checkin_timezone: String(timezone || '').trim()
-        };
-        const updated = await deps.authFetch(deps.apiPrefix + '/settings', {
-          method: 'PUT',
-          body: JSON.stringify(payload)
         });
-        const curState = deps.getState();
-        if (curState) {
-          curState.settings = updated;
-        }
-        deps.onChanged?.();
-        return updated;
       }
 
       function saveSite(siteID, draft = {}) {
@@ -3819,11 +3853,23 @@
     }
     // @checkin-helpers:end
 
+    const settingsWriter = createSettingsWriter({
+      currentGeneration: () => sessionLoginRunner.currentGeneration(),
+      isCurrent: gen => sessionLoginRunner.isCurrent(gen),
+      bumpStateVersion: nameCoordinator.bumpStateVersion,
+      put: body => authFetch(API + '/settings', { method: 'PUT', body }),
+      commit: updated => {
+        state.settings = updated;
+        renderCheckinScheduleMeta();
+      }
+    });
+
     const checkinCoordinator = createCheckinCoordinator({
       apiPrefix: API,
       getState: () => state,
       setLogs: next => { checkinLogs = next; },
       authFetch,
+      writeSettings: settingsWriter.save,
       onMutation: () => nameCoordinator.bumpStateVersion(),
       onChanged: () => {
         if (!state) return;
@@ -4529,13 +4575,13 @@
         try { new Intl.DateTimeFormat('en-US',{timeZone:timezone}).format(new Date()); }
         catch { throw new Error(t('error.cleanupTimezone')); }
       }
-      state.settings = await authFetch(API + '/settings',{method:'PUT',body:JSON.stringify({
+      if (!await settingsWriter.save({
         cleanup_auto_enabled:el('cleanupAutoEnabled').checked,
         cleanup_hour:hour,
         cleanup_days:days,
         cleanup_timezone:timezone,
         cleanup_provider_ids:providerIDs
-      })});
+      })) return;
       renderCleanupPage();
       toast(t('cleanup.saved'));
     }
@@ -4745,13 +4791,13 @@
       };
       const proxy = el('globalProxy').value.trim();
       if (proxy) payload.global_proxy = proxy;
-      state.settings = await authFetch(API + '/settings',{method:'PUT',body:JSON.stringify(payload)});
+      if (!await settingsWriter.save(payload)) return;
       renderSettings();
       toast(t('message.settingsSaved'));
     }
 
     async function clearGlobalProxy() {
-      state.settings = await authFetch(API + '/settings',{method:'PUT',body:JSON.stringify({global_proxy:''})});
+      if (!await settingsWriter.save({ global_proxy: '' })) return;
       renderSettings();
       toast(t('message.globalProxyCleared'));
     }
@@ -4776,13 +4822,29 @@
       return siteMonitorController.refreshProviders(providerIDs);
     }
 
+    async function readSettingsSnapshot(full) {
+      const busy = () => settingsWriter.isBusy() || checkinCoordinator.isMutating();
+      if (busy()) return;
+      const generation = sessionLoginRunner.currentGeneration();
+      const version = full ? nameCoordinator.bumpStateVersion() : nameCoordinator.captureStateVersion();
+      const isCurrent = () => sessionLoginRunner.isCurrent(generation) && !busy() && nameCoordinator.captureStateVersion() === version;
+      let nextState;
+      try {
+        nextState = await authFetch(API + '/state');
+      } catch (error) {
+        if (isCurrent()) throw error;
+        return;
+      }
+      if (!isCurrent()) return;
+      const apply = full ? nameCoordinator.applyStateSnapshot : nameCoordinator.applyPolledState;
+      if (apply(nextState, version)) return { generation, version };
+    }
+
     async function reloadState(renderConfig = false) {
-      if (checkinCoordinator.isMutating()) return;
-      const batchWasActive = Boolean(state.active_batch);
-      const checkinWasActive = Boolean(state.active_checkin);
-      const reqVersion = nameCoordinator.captureStateVersion();
-      const nextState = await authFetch(API + '/state');
-      if (checkinCoordinator.isMutating() || !nameCoordinator.applyPolledState(nextState, reqVersion)) return;
+      const batchWasActive = Boolean(state?.active_batch);
+      const checkinWasActive = Boolean(state?.active_checkin);
+      const read = await readSettingsSnapshot(false);
+      if (!read || !sessionLoginRunner.isCurrent(read.generation)) return;
       if (!checkinLogSiteFilter && Array.isArray(state.latest_checkin_logs)) {
         checkinLogs = state.latest_checkin_logs;
       }
@@ -4800,14 +4862,18 @@
     }
 
     async function reloadEverything() {
-      if (checkinCoordinator.isMutating()) return;
-      const reqVersion = nameCoordinator.bumpStateVersion();
-      const nextState = await authFetch(API + '/state');
-      if (checkinCoordinator.isMutating() || !nameCoordinator.applyStateSnapshot(nextState, reqVersion)) return;
+      const read = await readSettingsSnapshot(true);
+      if (!read || !sessionLoginRunner.isCurrent(read.generation)) return;
       if (!checkinLogSiteFilter && Array.isArray(state.latest_checkin_logs)) {
         checkinLogs = state.latest_checkin_logs;
       }
-      await loadCandidates();
+      try {
+        await loadCandidates();
+      } catch (error) {
+        if (sessionLoginRunner.isCurrent(read.generation)) throw error;
+        return;
+      }
+      if (!sessionLoginRunner.isCurrent(read.generation) || nameCoordinator.captureStateVersion() !== read.version) return;
       renderAll();
       toast(t('message.reloadedCPA'));
     }
@@ -4826,11 +4892,17 @@
     function renderCheckinSettings() {
       const settings = state?.settings || {};
       el('checkinAutoEnabled').checked = Boolean(settings.checkin_auto_enabled);
-      const times = Array.isArray(settings.checkin_schedule_times) && settings.checkin_schedule_times.length ? settings.checkin_schedule_times : ['08:30', '12:05'];
-      el('checkinScheduleTimes').value = times.join(', ');
+      el('checkinScheduleStart').value = settings.checkin_schedule_start || '08:00';
+      el('checkinScheduleEnd').value = settings.checkin_schedule_end || '11:00';
       el('checkinTimezone').value = settings.checkin_timezone || '';
-      const effectiveTZ = resolveEffectiveCheckinTimezone(settings) || t('checkin.serverDefault');
+      renderCheckinScheduleMeta();
+    }
+
+    function renderCheckinScheduleMeta() {
+      const settings = state?.settings || {};
+      const effectiveTZ = settings.checkin_effective_timezone || resolveEffectiveCheckinTimezone(settings) || t('checkin.serverDefault');
       el('checkinEffectiveTz').textContent = t('checkin.effectiveTimezone', { tz: effectiveTZ });
+      el('checkinTodayPlan').textContent = settings.checkin_today_plan_time || '—';
     }
 
     function renderCheckinBatch() {
@@ -4870,8 +4942,7 @@
 
     function renderCheckinPage() {
       if (!state) return;
-      const effectiveTZ = resolveEffectiveCheckinTimezone(state.settings) || t('checkin.serverDefault');
-      el('checkinEffectiveTz').textContent = t('checkin.effectiveTimezone', { tz: effectiveTZ });
+      renderCheckinScheduleMeta();
       renderCheckinBatch();
 
       const sites = Array.isArray(state.checkin_sites) ? state.checkin_sites : [];
@@ -4940,8 +5011,9 @@
                 <button class="btn btn-small btn-danger checkin-clear-token" data-site-id="${escapeHTML(site.id)}" type="button" ${!site.token_configured || busy ? 'disabled' : ''}>${escapeHTML(t('checkin.clearToken'))}</button>
               </div>
             </div>
-            <div class="checkin-site-token-field">
+            <div class="checkin-site-token-field checkin-refresh-field">
               <label for="checkin-refresh-${escapeHTML(site.id)}">${escapeHTML(t('checkin.refreshTokenLabel'))}</label>
+              <span class="checkin-token-help" tabindex="0" role="img" aria-label="${escapeHTML(t('checkin.refreshTokenPrivateHint'))}">ⓘ</span>
               <div class="checkin-token-row">
                 <input id="checkin-refresh-${escapeHTML(site.id)}" class="checkin-refresh-token" data-site-id="${escapeHTML(site.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHTML(refreshPlaceholder)}" ${busy ? 'disabled' : ''}>
                 <button class="btn btn-small btn-danger checkin-clear-refresh-token" data-site-id="${escapeHTML(site.id)}" type="button" ${!site.refresh_token_configured || busy ? 'disabled' : ''}>${escapeHTML(t('checkin.clearRefreshToken'))}</button>
@@ -5015,12 +5087,12 @@
         try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date()); }
         catch { throw new Error(t('error.cleanupTimezone')); }
       }
-      await checkinCoordinator.saveSettings({
+      if (!await checkinCoordinator.saveSettings({
         enabled: el('checkinAutoEnabled').checked,
-        scheduleTimesText: el('checkinScheduleTimes').value,
+        scheduleStart: el('checkinScheduleStart').value,
+        scheduleEnd: el('checkinScheduleEnd').value,
         timezone
-      });
-      renderCheckinSettings();
+      })) return;
       toast(t('checkin.settingsSaved'));
     }
 

@@ -215,8 +215,8 @@ func handleManagement(app *application, req managementRequest) managementRespons
 		return jsonResponse(http.StatusOK, state)
 
 	case req.Method == http.MethodPut && path == apiPathPrefix+"/settings":
-		var update SettingsUpdate
-		if errDecode := decodeJSONBody(req.Body, &update); errDecode != nil {
+		update, errDecode := decodeSettingsUpdate(req.Body)
+		if errDecode != nil {
 			return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
 		}
 		settings, errUpdate := app.updateSettings(context.Background(), update)
@@ -359,7 +359,7 @@ func handleManagement(app *application, req managementRequest) managementRespons
 				return jsonErrorResponse(http.StatusBadRequest, errDecode.Error())
 			}
 		}
-		batch, errStart := app.startCheckin(context.Background(), "manual", body.SiteIDs)
+		batch, errStart := app.startCheckin(context.Background(), body.SiteIDs)
 		if errors.Is(errStart, errCheckinRunning) || errors.Is(errStart, errCheckinSameMinute) {
 			return jsonErrorResponse(http.StatusConflict, errStart.Error())
 		}
@@ -539,6 +539,29 @@ func jsonResponse(status int, value any) managementResponse {
 
 func jsonErrorResponse(status int, message string) managementResponse {
 	return jsonResponse(status, map[string]string{"error": message})
+}
+
+func decodeSettingsUpdate(body []byte) (SettingsUpdate, error) {
+	var fields map[string]json.RawMessage
+	if err := decodeJSONBody(body, &fields); err != nil {
+		return SettingsUpdate{}, err
+	}
+	if fields == nil {
+		return SettingsUpdate{}, errors.New("request body is invalid")
+	}
+	for key := range fields {
+		if strings.EqualFold(key, "checkin_schedule_times") {
+			return SettingsUpdate{}, errors.New("checkin_schedule_times is no longer supported; refresh the page")
+		}
+	}
+	for key, raw := range fields {
+		if (strings.EqualFold(key, "checkin_schedule_start") || strings.EqualFold(key, "checkin_schedule_end")) && bytes.Equal(raw, []byte("null")) {
+			return SettingsUpdate{}, errors.New("check-in schedule endpoints must use 24-hour HH:MM format")
+		}
+	}
+	var update SettingsUpdate
+	err := decodeJSONBody(body, &update)
+	return update, err
 }
 
 func decodeJSONBody(body []byte, target any) error {

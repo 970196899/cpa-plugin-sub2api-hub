@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"sort"
 	"strings"
@@ -21,6 +23,70 @@ var (
 )
 
 var checkinTimePattern = regexp.MustCompile(`^([01]\d|2[0-3]):([0-5]\d)$`)
+
+// 将每段真实时区区间映射到民用时间，保留有真实瞬间的分钟并消除回拨重复。
+func realCheckinMinutes(day string, loc *time.Location, start, end string) []string {
+	base, err := time.Parse("2006-01-02", day)
+	if err != nil || start > end || !checkinTimePattern.MatchString(start) || !checkinTimePattern.MatchString(end) {
+		return nil
+	}
+	startClock, _ := time.Parse("15:04", start)
+	endClock, _ := time.Parse("15:04", end)
+	lower := base.Add(time.Duration(startClock.Hour()*60+startClock.Minute()) * time.Minute)
+	upper := base.Add(time.Duration(endClock.Hour()*60+endClock.Minute()+1) * time.Minute)
+	var present [24 * 60]bool
+	// IANA 偏移均落在相邻 UTC 日内；此范围不是用户调度参数限制。
+	scanEnd := base.Add(48 * time.Hour)
+	for instant := base.Add(-24 * time.Hour); instant.Before(scanEnd); {
+		local := instant.In(loc)
+		_, offset := local.Zone()
+		_, zoneEnd := local.ZoneBounds()
+		segmentEnd := scanEnd
+		if !zoneEnd.IsZero() && zoneEnd.After(instant) && zoneEnd.Before(segmentEnd) {
+			segmentEnd = zoneEnd
+		}
+		left := instant.Add(time.Duration(offset) * time.Second)
+		right := segmentEnd.Add(time.Duration(offset) * time.Second)
+		if left.Before(lower) {
+			left = lower
+		}
+		if right.After(upper) {
+			right = upper
+		}
+		if left.Before(right) {
+			for minute := int(left.Sub(base) / time.Minute); base.Add(time.Duration(minute) * time.Minute).Before(right); minute++ {
+				present[minute] = true
+			}
+		}
+		instant = segmentEnd
+	}
+	var minutes []string
+	for minute, exists := range present {
+		if exists {
+			minutes = append(minutes, fmt.Sprintf("%02d:%02d", minute/60, minute%60))
+		}
+	}
+	return minutes
+}
+
+func cryptoCheckinIndex(n int) (int, error) {
+	index, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		return 0, err
+	}
+	return int(index.Int64()), nil
+}
+
+func pickCheckinMinute(minutes []string, drawIndex func(int) (int, error)) (string, error) {
+	if len(minutes) == 0 {
+		return "", nil
+	}
+	index, err := drawIndex(len(minutes))
+	if err != nil {
+		return "", err
+	}
+	return minutes[index], nil
+}
 
 type activeBatch struct {
 	status  BatchStatus
@@ -59,7 +125,10 @@ func newApplication(dataDir string, prober balanceProber) (*application, error) 
 }
 
 func newApplicationWithDeps(dataDir string, prober balanceProber, checkinExec checkinExecutor, nowFunc func() time.Time) (*application, error) {
-	storage, errStore := openStore(dataDir)
+	if nowFunc == nil {
+		nowFunc = time.Now
+	}
+	storage, errStore := openStoreAt(dataDir, nowFunc())
 	if errStore != nil {
 		return nil, errStore
 	}
@@ -68,9 +137,6 @@ func newApplicationWithDeps(dataDir string, prober balanceProber, checkinExec ch
 	}
 	if checkinExec == nil {
 		checkinExec = sub2APICheckinExecutor{persistTokens: storage.persistCheckinTokens}
-	}
-	if nowFunc == nil {
-		nowFunc = time.Now
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &application{
@@ -107,7 +173,7 @@ func (a *application) close() error {
 }
 
 func (a *application) state(ctx context.Context) (StateResponse, error) {
-	settings, errSettings := a.store.settings(ctx)
+	settings, plan, errSettings := a.store.checkinSettingsForDay(ctx, a.nowFunc())
 	if errSettings != nil {
 		return StateResponse{}, errSettings
 	}
@@ -130,7 +196,7 @@ func (a *application) state(ctx context.Context) (StateResponse, error) {
 	return StateResponse{
 		Version:           pluginVersion,
 		DataDir:           a.dataDir,
-		Settings:          settingsView(settings),
+		Settings:          settingsView(settings, plan.Minute),
 		Providers:         providers,
 		ActiveBatch:       a.activeStatus(),
 		LatestBatch:       latest,
@@ -141,16 +207,15 @@ func (a *application) state(ctx context.Context) (StateResponse, error) {
 }
 
 func (a *application) updateSettings(ctx context.Context, update SettingsUpdate) (SettingsView, error) {
-	if errValidate := validateSettingsUpdate(&update); errValidate != nil {
-		return SettingsView{}, errValidate
-	}
-	settings, errUpdate := a.store.updateSettings(ctx, update)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	settings, plan, errUpdate := a.store.updateSettings(ctx, update, a.nowFunc())
 	if errUpdate != nil {
 		return SettingsView{}, errUpdate
 	}
 	a.notifyScheduler()
 	a.notifyCheckinScheduler()
-	return settingsView(settings), nil
+	return settingsView(settings, plan.Minute), nil
 }
 
 func (a *application) replaceProviders(ctx context.Context, inputs []ProviderInput) ([]ProviderView, error) {
@@ -594,20 +659,16 @@ func (a *application) checkinLogs(ctx context.Context, siteID string, limit int,
 	return a.store.checkinLogs(ctx, siteID, limit, beforeID)
 }
 
-func (a *application) startCheckin(ctx context.Context, trigger string, siteIDs []string) (CheckinBatchStatus, error) {
-	status, _, errStart := a.startCheckinWithDone(ctx, trigger, siteIDs, "")
+func (a *application) startCheckin(ctx context.Context, siteIDs []string) (CheckinBatchStatus, error) {
+	status, _, errStart := a.startCheckinWithDone(ctx, siteIDs)
 	return status, errStart
 }
 
-func (a *application) startCheckinWithDone(ctx context.Context, trigger string, siteIDs []string, scheduledSlot string) (CheckinBatchStatus, <-chan struct{}, error) {
+func (a *application) startCheckinWithDone(ctx context.Context, siteIDs []string) (CheckinBatchStatus, <-chan struct{}, error) {
 	ids, errIDs := normalizeCheckinSiteIDs(siteIDs)
 	if errIDs != nil {
 		return CheckinBatchStatus{}, nil, errIDs
 	}
-	if trigger != "manual" && trigger != "auto" {
-		return CheckinBatchStatus{}, nil, errors.New("invalid check-in trigger")
-	}
-
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if errContext := a.ctx.Err(); errContext != nil {
@@ -629,16 +690,19 @@ func (a *application) startCheckinWithDone(ctx context.Context, trigger string, 
 	if errID != nil {
 		return CheckinBatchStatus{}, nil, errID
 	}
-	if scheduledSlot == "" {
-		scheduledSlot = a.nowFunc().UTC().Format("2006-01-02 15:04")
-	}
-	sites, err := a.store.claimCheckinSites(ctx, scheduledSlot, trigger, ids)
+	slot := a.nowFunc().UTC().Format("2006-01-02 15:04")
+	sites, err := a.store.claimCheckinSites(ctx, slot, ids)
 	if err != nil {
 		return CheckinBatchStatus{}, nil, err
 	}
 	if len(sites) == 0 {
 		return CheckinBatchStatus{}, nil, errNoCheckinSites
 	}
+	status, done := a.launchCheckinLocked("manual", batchID, sites, siteProxies, settings)
+	return status, done, nil
+}
+
+func (a *application) launchCheckinLocked(trigger, batchID string, sites []CheckinSiteSecret, siteProxies map[string]string, settings Settings) (CheckinBatchStatus, <-chan struct{}) {
 	status := CheckinBatchStatus{
 		ID:        batchID,
 		Trigger:   trigger,
@@ -654,7 +718,7 @@ func (a *application) startCheckinWithDone(ctx context.Context, trigger string, 
 	exec := a.checkinExec
 	a.wg.Add(1)
 	go a.runCheckinBatch(active, exec, sites, siteProxies, settings)
-	return status, active.done, nil
+	return status, active.done
 }
 
 type checkinWorkerOutcome struct {
@@ -851,42 +915,52 @@ func (a *application) schedulePendingRefreshRetryLocked() {
 }
 
 func resolveCheckinLocation(settings Settings) *time.Location {
+	loc, _ := effectiveCheckinLocation(settings)
+	return loc
+}
+
+func effectiveCheckinLocation(settings Settings) (*time.Location, string) {
 	for _, candidate := range []string{settings.CheckinTimezone, settings.CleanupTimezone, settings.UsageTimezone} {
-		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-			if loaded, errLoad := time.LoadLocation(trimmed); errLoad == nil {
-				return loaded
+		if name := strings.TrimSpace(candidate); name != "" {
+			if loc, err := time.LoadLocation(name); err == nil {
+				return loc, name
 			}
 		}
 	}
-	return time.Local
+	return time.Local, ""
 }
 
-func (a *application) runCheckinTick(now time.Time) (<-chan struct{}, bool) {
-	if a.ctx.Err() != nil {
+func (plan checkinDayPlan) canStart(now time.Time, settings Settings) bool {
+	local := now.In(resolveCheckinLocation(settings))
+	hhmm := local.Format("15:04")
+	return settings.CheckinAutoEnabled && !plan.Consumed && plan.Minute != "" &&
+		local.Format(time.DateOnly) == plan.Date && plan.Minute <= hhmm && hhmm <= settings.CheckinScheduleEnd
+}
+
+func (a *application) runCheckinTick() (<-chan struct{}, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx.Err() != nil || a.checkinActive != nil {
 		return nil, false
 	}
-	settings, errSettings := a.store.settings(a.ctx)
-	if errSettings != nil || !settings.CheckinAutoEnabled {
+	now := a.nowFunc()
+	settings, plan, err := a.store.checkinSettingsForDay(a.ctx, now)
+	if err != nil || !plan.canStart(now, settings) {
 		return nil, false
 	}
-	loc := resolveCheckinLocation(settings)
-	localNow := now.In(loc)
-	hhmm := localNow.Format("15:04")
-	matched := false
-	for _, target := range settings.CheckinScheduleTimes {
-		if target == hhmm {
-			matched = true
-			break
-		}
-	}
-	if !matched {
+	proxies, err := a.store.siteProxyURLs(a.ctx)
+	if err != nil {
 		return nil, false
 	}
-	slot := now.UTC().Format("2006-01-02 15:04")
-	_, done, errStart := a.startCheckinWithDone(a.ctx, "auto", nil, slot)
-	if errStart != nil {
+	id, err := newUUID()
+	if err != nil {
 		return nil, false
 	}
+	sites, err := a.store.claimAutoCheckinSites(a.ctx, a.nowFunc, settings, plan)
+	if err != nil || len(sites) == 0 {
+		return nil, false
+	}
+	_, done := a.launchCheckinLocked("auto", id, sites, proxies, settings)
 	return done, true
 }
 
@@ -904,7 +978,7 @@ func (a *application) runCheckinScheduler() {
 		if a.ctx.Err() != nil {
 			return
 		}
-		a.runCheckinTick(a.nowFunc())
+		a.runCheckinTick()
 	}
 }
 
@@ -981,12 +1055,16 @@ func validateSettingsUpdate(update *SettingsUpdate) error {
 		}
 		*update.GlobalProxy = normalized
 	}
-	if update.CheckinScheduleTimes != nil {
-		normalizedTimes, errTimes := normalizeCheckinScheduleTimes(*update.CheckinScheduleTimes)
-		if errTimes != nil {
-			return errTimes
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{
+		{"checkin_schedule_start", update.CheckinScheduleStart},
+		{"checkin_schedule_end", update.CheckinScheduleEnd},
+	} {
+		if field.value != nil && !checkinTimePattern.MatchString(*field.value) {
+			return fmt.Errorf("%s must use 24-hour HH:MM format", field.name)
 		}
-		*update.CheckinScheduleTimes = normalizedTimes
 	}
 	if update.CheckinTimezone != nil {
 		*update.CheckinTimezone = strings.TrimSpace(*update.CheckinTimezone)
@@ -1000,27 +1078,6 @@ func validateSettingsUpdate(update *SettingsUpdate) error {
 		}
 	}
 	return nil
-}
-
-func normalizeCheckinScheduleTimes(times []string) ([]string, error) {
-	if len(times) == 0 {
-		return nil, errors.New("checkin_schedule_times must contain at least one HH:MM time")
-	}
-	seen := make(map[string]struct{}, len(times))
-	out := make([]string, 0, len(times))
-	for _, raw := range times {
-		trimmed := strings.TrimSpace(raw)
-		if !checkinTimePattern.MatchString(trimmed) {
-			return nil, fmt.Errorf("checkin_schedule_times entry %q must use 24-hour HH:MM format", raw)
-		}
-		if _, dup := seen[trimmed]; dup {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
-	}
-	sort.Strings(out)
-	return out, nil
 }
 
 func normalizeCheckinSiteIDs(ids []string) ([]string, error) {

@@ -242,7 +242,9 @@ func TestResourcePageRequiresLoginAndTracksCPATheme(t *testing.T) {
 		`id="checkinPage"`,
 		`id="checkinRunAll"`,
 		`id="checkinAutoEnabled"`,
-		`id="checkinScheduleTimes"`,
+		`id="checkinScheduleStart" type="time"`,
+		`id="checkinScheduleEnd" type="time"`,
+		`id="checkinTodayPlan"`,
 		`id="checkinTimezone"`,
 		"/checkin/site",
 		"/checkin/run",
@@ -368,8 +370,8 @@ func TestResourcePageRerendersProviderControlsWhenRefreshStateChanges(t *testing
 	}
 	body := string(response.Body)
 	for _, required := range []string{
-		"const batchWasActive = Boolean(state.active_batch);",
-		"const checkinWasActive = Boolean(state.active_checkin);",
+		"const batchWasActive = Boolean(state?.active_batch);",
+		"const checkinWasActive = Boolean(state?.active_checkin);",
 		"if (renderConfig || batchWasActive !== Boolean(state.active_batch) || checkinWasActive !== Boolean(state.active_checkin)) renderProviderConfig();",
 	} {
 		if !strings.Contains(body, required) {
@@ -591,7 +593,7 @@ func TestManagementCheckinRefreshTokenLifecycleAndRedaction(t *testing.T) {
 	if resp := put(map[string]any{"protocol_mode": "auto", "token": oldAccess, "refresh_token": oldRefresh}); resp.StatusCode != 200 {
 		t.Fatal("credentials rejected")
 	}
-	_, done, err := app.startCheckinWithDone(ctx, "manual", []string{id}, "")
+	_, done, err := app.startCheckinWithDone(ctx, []string{id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,6 +624,54 @@ func TestManagementCheckinRefreshTokenLifecycleAndRedaction(t *testing.T) {
 		t.Fatal("refresh clear affected wrong token")
 	}
 	assertFilesDoNotContain(t, app.dataDir, []string{oldAccess, oldRefresh, newAccess, newRefresh, longRefresh})
+
+	for _, status := range []int{0, http.StatusBadRequest, http.StatusUnauthorized} {
+		name, expected := "login only", "check-in token expired (HTTP 401)"
+		if status != 0 {
+			name, expected = http.StatusText(status), "checkin_refresh_token_rejected"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" && status != 0 {
+					w.WriteHeader(status)
+				} else {
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+				_, _ = w.Write([]byte(oldAccess + " " + oldRefresh))
+			}))
+			defer server.Close()
+			app := newTestApplicationWithDeps(t, &testProber{}, nil, nil)
+			if _, err := app.replaceProviders(ctx, []ProviderInput{{SourceType: "codex-api-key", SourceRef: "rejection", Name: "Fixture", BaseURL: server.URL, APIKey: "fixture-key"}}); err != nil {
+				t.Fatal(err)
+			}
+			sites, err := app.store.checkinSiteViews(ctx)
+			if err != nil || len(sites) != 1 {
+				t.Fatalf("fixture sites=%d err=%v", len(sites), err)
+			}
+			update := CheckinSiteUpdate{SiteID: sites[0].ID, ProtocolMode: ptrString("xingchi"), Token: &oldAccess}
+			if status != 0 {
+				update.RefreshToken = &oldRefresh
+			}
+			if _, err := app.updateCheckinSite(ctx, update); err != nil {
+				t.Fatal(err)
+			}
+			_, done, err := app.startCheckinWithDone(ctx, []string{sites[0].ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, done)
+			for path, key := range map[string]string{"/state": "last_message", "/checkin/logs": "error"} {
+				resp := handleManagement(app, managementRequest{Method: "GET", Path: apiPathPrefix + path})
+				if resp.StatusCode != 200 || !bytes.Contains(resp.Body, []byte(`"`+key+`":"`+expected+`"`)) {
+					t.Fatalf("%s: %d %s", path, resp.StatusCode, resp.Body)
+				}
+				if bytes.Contains(resp.Body, []byte(oldAccess)) || bytes.Contains(resp.Body, []byte(oldRefresh)) {
+					t.Fatal("rejection leaked a credential")
+				}
+			}
+			assertFilesDoNotContain(t, app.dataDir, []string{oldAccess, oldRefresh})
+		})
+	}
 }
 
 func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
@@ -650,8 +700,74 @@ func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
 	if err := json.Unmarshal(stateResp.Body, &st); err != nil {
 		t.Fatalf("decode state: %v", err)
 	}
-	if len(st.CheckinSites) != 2 || st.Settings.CheckinAutoEnabled || len(st.Settings.CheckinScheduleTimes) != 2 {
+	if len(st.CheckinSites) != 2 || st.Settings.CheckinAutoEnabled {
 		t.Fatalf("initial state checkin = sites:%+v settings:%+v", st.CheckinSites, st.Settings)
+	}
+	var initial struct {
+		Settings map[string]json.RawMessage `json:"settings"`
+	}
+	if err := json.Unmarshal(stateResp.Body, &initial); err != nil {
+		t.Fatal(err)
+	}
+	if string(initial.Settings["checkin_schedule_start"]) != `"08:00"` || string(initial.Settings["checkin_schedule_end"]) != `"11:00"` {
+		t.Fatalf("default window = %s", stateResp.Body)
+	}
+	if _, exists := initial.Settings["checkin_schedule_times"]; exists {
+		t.Fatal("legacy read field remains")
+	}
+	if _, exists := initial.Settings["checkin_today_plan_time"]; !exists {
+		t.Fatal("today plan field missing")
+	}
+	putSettings := func(body string, want int) managementResponse {
+		t.Helper()
+		resp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: apiPathPrefix + "/settings", Body: []byte(body)})
+		if resp.StatusCode != want {
+			t.Fatalf("PUT %s = %d %s, want %d", body, resp.StatusCode, resp.Body, want)
+		}
+		return resp
+	}
+	for _, body := range []string{
+		`{"checkin_schedule_start":"24:00"}`, `{"checkin_schedule_start":"8:00"}`,
+		`{"checkin_schedule_end":"08:60"}`, `{"checkin_schedule_start":" 08:00"}`,
+		`{"checkin_schedule_end":"11:00 "}`, `{"checkin_schedule_start":""}`,
+		`{"checkin_schedule_end":null}`, `{"checkin_schedule_start":null}`,
+		`{"checkin_schedule_start":"12:00"}`, `{"checkin_schedule_end":"07:59"}`,
+	} {
+		putSettings(body, http.StatusBadRequest)
+		current := handleManagement(app, managementRequest{Method: http.MethodGet, Path: apiPathPrefix + "/state"})
+		var after struct {
+			Settings map[string]json.RawMessage `json:"settings"`
+		}
+		if err := json.Unmarshal(current.Body, &after); err != nil {
+			t.Fatal(err)
+		}
+		if string(after.Settings["checkin_schedule_start"]) != `"08:00"` || string(after.Settings["checkin_schedule_end"]) != `"11:00"` {
+			t.Fatalf("invalid update mutated settings: %s", current.Body)
+		}
+	}
+	for _, body := range []string{
+		`{"checkin_schedule_times":["08:30"]}`, `{"checkin_schedule_times":null}`,
+		`{"checkin_schedule_times":42}`, `{"CHECKIN_SCHEDULE_TIMES":[]}`,
+		`{"checkin_schedule_times":[],"checkin_schedule_start":"08:00"}`,
+		`{"checkin_schedule_times":null,"checkin_schedule_start":"bad"}`,
+	} {
+		if resp := putSettings(body, http.StatusBadRequest); !bytes.Contains(resp.Body, []byte("refresh")) {
+			t.Fatalf("missing refresh guidance: %s", resp.Body)
+		}
+	}
+	for _, tc := range []struct{ body, start, end string }{
+		{`{"checkin_schedule_start":"08:10"}`, `"08:10"`, `"11:00"`},
+		{`{"checkin_schedule_end":"10:00"}`, `"08:10"`, `"10:00"`},
+		{`{"checkin_schedule_start":"08:30","checkin_schedule_end":"08:30"}`, `"08:30"`, `"08:30"`},
+	} {
+		resp := putSettings(tc.body, http.StatusOK)
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal(resp.Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got["checkin_schedule_start"]) != tc.start || string(got["checkin_schedule_end"]) != tc.end {
+			t.Fatalf("merged window: %s", resp.Body)
+		}
 	}
 	siteAID := st.CheckinSites[0].ID
 
@@ -665,7 +781,7 @@ func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
 			t.Fatalf("PUT settings %s = %d, want 400", bad, resp.StatusCode)
 		}
 	}
-	goodSettings := `{"checkin_auto_enabled":true,"checkin_schedule_times":["12:05","08:30"],"checkin_timezone":"Asia/Shanghai"}`
+	goodSettings := `{"checkin_auto_enabled":true,"checkin_schedule_start":"08:00","checkin_schedule_end":"11:00","checkin_timezone":"Asia/Shanghai"}`
 	setResp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: "/v0/management" + apiPathPrefix + "/settings", Body: []byte(goodSettings)})
 	if setResp.StatusCode != http.StatusOK {
 		t.Fatalf("PUT settings = %d %s", setResp.StatusCode, setResp.Body)

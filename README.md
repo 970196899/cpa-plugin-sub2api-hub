@@ -26,15 +26,15 @@ CPA cannot place plugin-owned cards on its existing home dashboard. Balances are
 
 ## Daily check-in
 
-Select providers in **Provider Configuration**, then open **Daily Check-in**. Providers with the same scheme, host, and effective port share one site and its login and refresh tokens. Enter either a web login Bearer token or an optional refresh token (`refresh_token`); a refresh token alone is sufficient. Both are encrypted with AES-256-GCM, and the page only shows masked hints after saving.
+Select providers in **Provider Configuration**, then open **Daily Check-in**. Providers with the same scheme, host, and effective port share one site and its login and refresh tokens. Enter either a web login Bearer token or an optional refresh token (`refresh_token`); a refresh token alone is sufficient. Both are encrypted with AES-256-GCM, and the page only shows masked hints after saving. To keep your usual web session separate, sign in through a private window, copy the refresh token, then close the window without signing out.
 
 Site switches save immediately. Token fields automatically save on paste, Enter, or blur, then clear their plaintext; leaving a field blank preserves the saved value. Separate clear buttons remove each token. Failed saves restore the latest input for retry. **Check in now** and **Check in all** wait for pending inputs to save before starting. Enable a site to include it in bulk and scheduled runs. Detection uses the existing four protocols automatically; the backend still accepts `protocol_mode` for older clients.
 
-Enable scheduled check-in to run daily at `08:30` and `12:05`, or enter your own times. A blank check-in timezone inherits the cleanup timezone, then the usage timezone, then server local time. Each run checks the site's current status, so a second run can pick up a midday reset. A successful claim refreshes the balances of the linked providers. The log retains the latest 500 records across all sites.
+Enable scheduled check-in to run one batch of eligible sites at a randomly selected minute each day within your configured window (default `08:00` to `11:00`). The page shows today's planned time, which is retained across restarts. A blank check-in timezone inherits the cleanup timezone, then the usage timezone, then server local time. A successful check-in refreshes the balances of the linked providers. The log retains the latest 500 records across all sites.
 
 During check-in, an absent login token or an HTTP `401` triggers at most one `POST /api/v1/auth/refresh` when a refresh token is configured. The new login token and any rotated refresh token are persisted before retrying the original request, even if check-in later fails. Refresh HTTP `400/401` marks the tokens expired and pauses scheduled attempts until either token is updated; `5xx`, timeouts, and network failures retain the original refresh token for later attempts. There is no background refresh polling or password login.
 
-Manual and scheduled runs share a per-site minute limit, including across plugin restarts. If all requested sites have already run in the current minute, a manual request returns `409`; it can be retried the next minute. Without a refresh token, login HTTP `401` keeps the existing expired-token behavior.
+Starting a scheduled batch consumes the day's automatic run, independently of manual check-ins. If all requested sites have already been run manually in the current minute, a manual request returns `409`; it can be retried the next minute. Without a refresh token, login HTTP `401` keeps the existing expired-token behavior.
 
 ## Plugin Store
 

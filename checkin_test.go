@@ -174,10 +174,22 @@ func TestCheckinRefreshFailures(t *testing.T) {
 				count.Add(1)
 				w.WriteHeader(tc.code)
 				fmt.Fprint(w, tc.body)
+				if tc.expired {
+					fmt.Fprint(w, " Bearer upstream-private original-refresh http://fixture-user:fixture-password@fixture.example/")
+				}
 			}))
 			defer s.Close()
 			exec := sub2APICheckinExecutor{persistTokens: func(context.Context, string, string, string) error { t.Error("invalid response persisted"); return nil }}
 			res := exec.Execute(context.Background(), CheckinSiteSecret{Origin: s.URL, RefreshToken: "original-refresh"}, "", Settings{TimeoutSeconds: 3})
+			const rejected = "checkin_refresh_token_rejected"
+			if (res.Error == rejected) != tc.expired {
+				t.Errorf("error = %q; want rejection code only for refresh HTTP 400/401", res.Error)
+			}
+			for _, secret := range []string{"upstream-private", "original-refresh", "fixture-user", "fixture-password"} {
+				if strings.Contains(res.Error+res.Message, secret) {
+					t.Fatal("upstream credentials leaked")
+				}
+			}
 			want := "failed"
 			if tc.expired {
 				want = "token_expired"

@@ -99,12 +99,12 @@ func TestStorePersistsEncryptedConfigurationAndHistory(t *testing.T) {
 	proxy := "http://proxy-user:proxy-pass@127.0.0.1:7890"
 	concurrency, timeout, retryCount, interval, auto := 7, 23, 3, 90, true
 	usageDays, usageStartDate, usageEndDate, usageTimezone := 14, "2026-07-01", "2026-07-31", "Asia/Shanghai"
-	updated, err := storage.updateSettings(ctx, SettingsUpdate{
+	updated, _, err := storage.updateSettings(ctx, SettingsUpdate{
 		GlobalProxy: &proxy, Concurrency: &concurrency, TimeoutSeconds: &timeout, RetryCount: &retryCount,
 		RefreshIntervalMinutes: &interval, AutoRefresh: &auto,
 		UsageDays: &usageDays, UsageStartDate: &usageStartDate, UsageEndDate: &usageEndDate,
 		UsageTimezone: &usageTimezone,
-	})
+	}, time.Now())
 	if err != nil {
 		t.Fatalf("updateSettings() error = %v", err)
 	}
@@ -553,14 +553,14 @@ PRAGMA user_version = 5;
 	defer func() { _ = storage.close() }()
 
 	var version int
-	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
-		t.Fatalf("schema version = %d, %v; want 7", version, err)
+	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
+		t.Fatalf("schema version = %d, %v; want 8", version, err)
 	}
 	settings, err := storage.settings(ctx)
 	if err != nil {
 		t.Fatalf("settings() error = %v", err)
 	}
-	if settings.CheckinAutoEnabled || len(settings.CheckinScheduleTimes) != 2 || settings.CheckinScheduleTimes[0] != "08:30" || settings.CheckinScheduleTimes[1] != "12:05" || settings.CheckinTimezone != "" {
+	if settings.CheckinAutoEnabled || settings.CheckinScheduleStart != "08:00" || settings.CheckinScheduleEnd != "11:00" || settings.CheckinTimezone != "" {
 		t.Fatalf("default checkin settings = %+v", settings)
 	}
 
@@ -707,6 +707,125 @@ func newCheckinRefreshStore(t *testing.T) (*store, string) {
 	return s, views[0].ID
 }
 
+func TestStoreMigratesCheckinDailyV8Once(t *testing.T) {
+	for _, trigger := range []string{"auto", "manual", "none", "previous", "invalid", "rollback"} {
+		t.Run(trigger, func(t *testing.T) {
+			s, id := newCheckinRefreshStore(t)
+			ctx := t.Context()
+			access, refresh, enabled := "migration-access", "migration-refresh", true
+			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, Token: &access, RefreshToken: &refresh}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(`UPDATE settings SET checkin_auto_enabled=1,cleanup_timezone='Asia/Tokyo',usage_timezone='UTC'`); err != nil {
+				t.Fatal(err)
+			}
+			var before []byte
+			if err := s.db.QueryRow(`SELECT refresh_token_cipher FROM checkin_sites WHERE id=?`, id).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			if trigger != "none" {
+				kind, observed := "auto", "2026-12-02T23:30:00Z"
+				if trigger == "manual" {
+					kind = "manual"
+				}
+				if trigger == "previous" {
+					observed = "2026-12-02T14:59:00Z"
+				}
+				if trigger == "invalid" {
+					observed = "invalid"
+				}
+				if _, err := s.db.Exec(`INSERT INTO checkin_logs(batch_id,site_id,trigger_type,status,observed_at) VALUES('old',?,?, 'failed',?)`, id, kind, observed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// 物理移除 v8 字段与表，不能仅修改版本号冒充旧库。
+			if _, err := s.db.Exec(`DROP TABLE IF EXISTS checkin_daily; ALTER TABLE settings DROP COLUMN checkin_schedule_start; ALTER TABLE settings DROP COLUMN checkin_schedule_end; PRAGMA user_version=7;`); err != nil {
+				t.Fatal(err)
+			}
+			if trigger == "rollback" {
+				if _, err := s.db.Exec(`INSERT INTO providers SELECT 'pending','codex-api-key','pending','pending','https://pending.example',api_key_cipher,api_key_fingerprint,NULL,created_at,updated_at FROM providers LIMIT 1;
+CREATE TRIGGER reject_sync BEFORE INSERT ON checkin_sites BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := s.dataDir
+			if err := s.close(); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+			s, err := openStoreAt(dir, now)
+			if trigger == "rollback" {
+				if err == nil {
+					s.close()
+					t.Fatal("migration failure hidden")
+				}
+				db, err := sql.Open("sqlite", filepath.Join(dir, databaseFileName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				var version, tableCount int
+				if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 7 {
+					t.Fatalf("version=%d err=%v", version, err)
+				}
+				if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='checkin_daily'`).Scan(&tableCount); err != nil || tableCount != 0 {
+					t.Fatalf("partial table=%d err=%v", tableCount, err)
+				}
+				if has, err := tableHasColumn(ctx, db, "settings", "checkin_schedule_start"); err != nil || has {
+					t.Fatalf("partial column=%v err=%v", has, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, plan, err := s.checkinSettingsForDay(ctx, now)
+			if err != nil || !settings.CheckinAutoEnabled || settings.CleanupTimezone != "Asia/Tokyo" || settings.CheckinScheduleStart != "08:00" || settings.CheckinScheduleEnd != "11:00" || plan.Consumed != (trigger == "auto") {
+				t.Fatalf("settings=%+v plan=%+v err=%v", settings, plan, err)
+			}
+			var after []byte
+			if err := s.db.QueryRow(`SELECT refresh_token_cipher FROM checkin_sites WHERE id=?`, id).Scan(&after); err != nil || !bytes.Equal(before, after) {
+				t.Fatal("credential ciphertext changed")
+			}
+			plain, err := s.cipher.decrypt(after, siteAAD(id, "checkin-refresh-token"))
+			if err != nil || plain != refresh {
+				t.Fatal("credential lost")
+			}
+			var logCount int
+			if err := s.db.QueryRow(`SELECT count(*) FROM checkin_logs`).Scan(&logCount); err != nil {
+				t.Fatal(err)
+			}
+			wantLogs := 1
+			if trigger == "none" {
+				wantLogs = 0
+			}
+			if logCount != wantLogs {
+				t.Fatalf("logs=%d want=%d", logCount, wantLogs)
+			}
+			if _, err := s.db.Exec(`DELETE FROM checkin_logs`); err != nil {
+				t.Fatal(err)
+			}
+			if trigger != "auto" {
+				if _, err := s.db.Exec(`INSERT INTO checkin_logs(batch_id,site_id,trigger_type,status,observed_at) VALUES('later',?,'auto','failed','2026-12-02T23:30:00Z')`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.close(); err != nil {
+				t.Fatal(err)
+			}
+			s, err = openStoreAt(dir, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.close()
+			_, plan, err = s.checkinSettingsForDay(ctx, now)
+			if err != nil || plan.Consumed != (trigger == "auto") {
+				t.Fatalf("migration reinitialized: %+v %v", plan, err)
+			}
+		})
+	}
+}
+
 func TestStoreCheckinRefreshMigration(t *testing.T) {
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprint(partial), func(t *testing.T) {
@@ -743,7 +862,7 @@ DROP TABLE checkin_sites; ALTER TABLE old_sites RENAME TO checkin_sites; PRAGMA 
 					t.Fatal(err)
 				}
 				var version int
-				if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 7 {
+				if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 8 {
 					t.Fatalf("version=%d err=%v", version, err)
 				}
 				views, err := s.checkinSiteViews(ctx)
@@ -828,41 +947,62 @@ func TestStoreCheckinRefreshCandidates(t *testing.T) {
 			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, RefreshToken: &refresh}); err != nil {
 				t.Fatal(err)
 			}
+			now := time.Date(2026, 12, 3, 8, 30, 10, 0, time.UTC)
+			claim := func(day time.Time) ([]CheckinSiteSecret, error) { return claimStoreTestDay(t, s, day) }
 			var ids []string
-			actual := trigger
 			if trigger == "single" {
 				ids = []string{id}
-				actual = "manual"
 			}
-			claimed, err := s.claimCheckinSites(ctx, "one", actual, ids)
+			first := func() ([]CheckinSiteSecret, error) {
+				if trigger == "auto" {
+					return claim(now)
+				}
+				return s.claimCheckinSites(ctx, "one", ids)
+			}
+			claimed, err := first()
 			if err != nil || len(claimed) != 1 || claimed[0].Token != "" || claimed[0].RefreshToken != refresh {
 				t.Fatalf("refresh-only omitted: %+v %v", claimed, err)
 			}
-			again, _ := s.claimCheckinSites(ctx, "one", actual, ids)
-			if len(again) != 0 {
-				t.Fatal("duplicate minute")
+			again, err := first()
+			if len(again) != 0 || (trigger != "auto" && err != errCheckinSameMinute) || (trigger == "auto" && err != nil) {
+				t.Fatalf("duplicate claim: %+v %v", again, err)
 			}
+			now = now.AddDate(0, 0, 1)
 			if err := s.recordCheckinResult(ctx, "exp", "auto", CheckinResult{SiteID: id, Status: "token_expired"}); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := s.claimCheckinSites(ctx, "two", "auto", nil); err != nil || len(got) != 0 {
+			if got, err := claim(now); err != nil || len(got) != 0 {
 				t.Fatalf("expired auto: %+v %v", got, err)
 			}
-			if got, err := s.claimCheckinSites(ctx, "two", "manual", nil); err != nil || len(got) != 1 {
+			if got, err := s.claimCheckinSites(ctx, "two", nil); err != nil || len(got) != 1 {
 				t.Fatalf("expired manual: %+v %v", got, err)
+			}
+			updated := "updated-credential"
+			update := CheckinSiteUpdate{SiteID: id, RefreshToken: &updated}
+			if trigger == "single" {
+				update.Token, update.RefreshToken = &updated, nil
+			}
+			if _, err := s.updateCheckinSite(ctx, update); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := claim(now); err != nil || len(got) != 1 {
+				t.Fatalf("updated credential not eligible: %+v %v", got, err)
 			}
 			enabled = false
 			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled}); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := s.claimCheckinSites(ctx, "three", "manual", nil); err != nil || len(got) != 0 {
+			if got, err := s.claimCheckinSites(ctx, "three", nil); err != nil || len(got) != 0 {
 				t.Fatalf("disabled: %+v %v", got, err)
 			}
 			empty := ""
 			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, RefreshToken: &empty}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.claimCheckinSites(ctx, "four", "manual", []string{id}); err == nil {
+			if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Token: &empty}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.claimCheckinSites(ctx, "four", []string{id}); err == nil {
 				t.Fatal("empty credentials accepted")
 			}
 		})
@@ -911,6 +1051,21 @@ func TestStoreCheckinRefreshRotationAtomic(t *testing.T) {
 	assertFilesDoNotContain(t, dir, []string{"new-access-1234", "new-refresh-9876", "discarded-access", "discarded-refresh"})
 }
 
+func claimStoreTestDay(t *testing.T, s *store, now time.Time) ([]CheckinSiteSecret, error) {
+	t.Helper()
+	ctx := t.Context()
+	enabled, minute, zone := true, "08:30", "UTC"
+	settings, _, err := s.updateSettings(ctx, SettingsUpdate{CheckinAutoEnabled: &enabled, CheckinScheduleStart: &minute, CheckinScheduleEnd: &minute, CheckinTimezone: &zone}, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, plan, err := s.checkinSettingsForDay(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.claimAutoCheckinSites(ctx, func() time.Time { return now }, settings, plan)
+}
+
 func TestStoreCheckinLogsBoundedAt500(t *testing.T) {
 	ctx := context.Background()
 	dataDir := filepath.Join(t.TempDir(), dataDirectory)
@@ -944,12 +1099,12 @@ func TestStoreCheckinLogsBoundedAt500(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	slot1 := "2026-12-03 08:30"
-	claimed, err := storage.claimCheckinSites(ctx, slot1, "auto", nil)
+	day1 := time.Date(2026, 12, 3, 8, 30, 10, 0, time.UTC)
+	claimed, err := claimStoreTestDay(t, storage, day1)
 	if err != nil || len(claimed) != 1 || claimed[0].ID != site1ID {
 		t.Fatalf("first claim = %+v, %v", claimed, err)
 	}
-	claimedAgain, err := storage.claimCheckinSites(ctx, slot1, "auto", nil)
+	claimedAgain, err := claimStoreTestDay(t, storage, day1)
 	if err != nil || len(claimedAgain) != 0 {
 		t.Fatalf("second claim same slot = %+v, %v", claimedAgain, err)
 	}
@@ -958,15 +1113,18 @@ func TestStoreCheckinLogsBoundedAt500(t *testing.T) {
 	if _, err := storage.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: site2ID, Enabled: &enabledTrue, Token: &tok2}); err != nil {
 		t.Fatal(err)
 	}
-	claimedNewSite, err := storage.claimCheckinSites(ctx, slot1, "auto", nil)
-	if err != nil || len(claimedNewSite) != 1 || claimedNewSite[0].ID != site2ID {
-		t.Fatalf("claim newly enabled site = %+v, %v", claimedNewSite, err)
+	claimedNewSite, err := claimStoreTestDay(t, storage, day1)
+	if err != nil || len(claimedNewSite) != 0 {
+		t.Fatalf("newly enabled site reopened the consumed day = %+v, %v", claimedNewSite, err)
 	}
 
-	slot2 := "2026-12-03 12:05"
-	claimedNextSlot, err := storage.claimCheckinSites(ctx, slot2, "auto", nil)
-	if err != nil || len(claimedNextSlot) != 2 {
-		t.Fatalf("next slot claim = %+v, %v", claimedNextSlot, err)
+	const manualSlot = "2026-12-03 08:30"
+	if manual, err := storage.claimCheckinSites(ctx, manualSlot, []string{site1ID}); err != nil || len(manual) != 1 {
+		t.Fatalf("manual claim after auto = %+v, %v", manual, err)
+	}
+	claimedNextDay, err := claimStoreTestDay(t, storage, day1.AddDate(0, 0, 1))
+	if err != nil || len(claimedNextDay) != 2 {
+		t.Fatalf("next day claim = %+v, %v", claimedNextDay, err)
 	}
 
 	baseTime := time.Date(2026, 12, 3, 12, 5, 0, 0, time.UTC)
@@ -1001,7 +1159,7 @@ func TestStoreCheckinLogsBoundedAt500(t *testing.T) {
 	}
 	for _, v := range viewsAfter {
 		if v.ID == site1ID {
-			if v.LastStatus != "success" || v.LastReward == nil || *v.LastReward != 520 || v.LastUnit != "USD" || v.LastScheduledSlot != slot2 {
+			if v.LastStatus != "success" || v.LastReward == nil || *v.LastReward != 520 || v.LastUnit != "USD" || v.LastScheduledSlot != manualSlot {
 				t.Fatalf("site1 view after logs = %+v", v)
 			}
 		}
