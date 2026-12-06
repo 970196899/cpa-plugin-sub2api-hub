@@ -1007,8 +1007,8 @@ func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
 	if resourceFullPath != "/v0/resource/plugins/sub2api-hub/open" {
 		t.Fatalf("resourceFullPath = %q", resourceFullPath)
 	}
-	if !strings.HasPrefix(pluginVersion, "0.3.3.6") {
-		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.6", pluginVersion)
+	if !strings.HasPrefix(pluginVersion, "0.3.3.7") {
+		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.7", pluginVersion)
 	}
 
 	rawRegistry, err := os.ReadFile("registry.json")
