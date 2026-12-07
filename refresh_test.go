@@ -2129,10 +2129,28 @@ CREATE TRIGGER reject_plan_update BEFORE UPDATE ON checkin_daily BEGIN SELECT RA
 			t.Fatal("first date omitted")
 		}
 		waitDone(t, done)
+		assertView := func(view SettingsView, triggered bool, today, last string) {
+			t.Helper()
+			raw, err := json.Marshal(view)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			assertCheckinTriggerFields(t, fields, triggered, today, last)
+		}
+		state, err := app.state(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertView(state.Settings, true, "2026-12-02T23:40:10-10:00", "2026-12-02T23:40:10-10:00")
 		got, err := app.updateSettings(t.Context(), SettingsUpdate{CheckinTimezone: ptrString("Pacific/Kiritimati")})
 		if err != nil || got.CheckinTodayPlanTime != "23:41" {
 			t.Fatalf("new date=%+v %v", got, err)
 		}
+		assertView(got, false, "", "2026-12-03T23:40:10+14:00")
 		clock.Set(time.Date(2026, 12, 3, 9, 41, 10, 0, time.UTC))
 		done, ran = app.runCheckinTick()
 		if !ran {
@@ -2143,6 +2161,7 @@ CREATE TRIGGER reject_plan_update BEFORE UPDATE ON checkin_daily BEGIN SELECT RA
 		if err != nil || got.CheckinTodayPlanTime != "" {
 			t.Fatalf("consumed switch=%+v %v", got, err)
 		}
+		assertView(got, true, "2026-12-02T23:40:10-10:00", "2026-12-02T23:41:10-10:00")
 		clock.Set(time.Date(2026, 12, 3, 9, 42, 10, 0, time.UTC))
 		if _, ran := app.runCheckinTick(); ran {
 			t.Fatal("completed date restarted")

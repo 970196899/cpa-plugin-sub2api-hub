@@ -749,6 +749,188 @@ func TestManagementCheckinOpenMindsManualProtocol(t *testing.T) {
 	}
 }
 
+func assertCheckinTriggerFields(t *testing.T, fields map[string]json.RawMessage, triggered bool, today, last string) {
+	t.Helper()
+	wantTriggered := "false"
+	if triggered {
+		wantTriggered = "true"
+	}
+	if string(fields["checkin_today_auto_triggered"]) != wantTriggered {
+		t.Fatalf("today trigger=%s; want %s", fields["checkin_today_auto_triggered"], wantTriggered)
+	}
+	for key, want := range map[string]string{"checkin_today_auto_triggered_at": today, "checkin_last_auto_triggered_at": last} {
+		raw, exists := fields[key]
+		if want == "" {
+			if exists {
+				t.Fatalf("%s=%s; want absent", key, raw)
+			}
+		} else if string(raw) != `"`+want+`"` {
+			t.Fatalf("%s=%s; want %q", key, raw, want)
+		}
+	}
+}
+
+func managementCheckinTriggerFields(t *testing.T, app *application) map[string]json.RawMessage {
+	t.Helper()
+	resp := handleManagement(app, managementRequest{Method: http.MethodGet, Path: "/v0/management" + apiPathPrefix + "/state"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET state=%d %s", resp.StatusCode, resp.Body)
+	}
+	var state struct {
+		Settings map[string]json.RawMessage `json:"settings"`
+	}
+	if err := json.Unmarshal(resp.Body, &state); err != nil {
+		t.Fatal(err)
+	}
+	return state.Settings
+}
+
+func TestManagementCheckinAutoTriggerStatusLifecycle(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 3, 8, 29, 0, 0, time.UTC)}
+	manualExec := &testCheckinExecutor{resultFn: func(site CheckinSiteSecret, _ string) CheckinResult {
+		return CheckinResult{SiteID: site.ID, Status: checkinStatusAlreadyCheckedIn, ObservedAt: clock.Now()}
+	}}
+	dir := t.TempDir()
+	app := newCheckinTickTestApplication(t, dir, manualExec, clock)
+	assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), false, "", "")
+	id := addDailyCheckinSite(t, app)
+	configureDailyCheckin(t, app, "08:30", "08:30", "UTC")
+	_, manualDone, err := app.startCheckinWithDone(t.Context(), []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, manualDone)
+	assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), false, "", "")
+
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	autoExec := &testCheckinExecutor{release: release, started: make(chan CheckinSiteSecret, 1), resultFn: func(site CheckinSiteSecret, _ string) CheckinResult {
+		return CheckinResult{SiteID: site.ID, Status: checkinStatusFailed, ObservedAt: time.Date(2026, 12, 3, 8, 30, 28, 0, time.UTC)}
+	}}
+	app.checkinExec = autoExec
+	clock.Set(time.Date(2026, 12, 3, 8, 30, 5, 0, time.UTC))
+	done, ran := app.runCheckinTick()
+	if !ran {
+		t.Fatal("automatic batch omitted")
+	}
+	select {
+	case <-autoExec.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("automatic executor did not start")
+	}
+	logs, err := app.store.checkinLogs(t.Context(), "", 50, 0)
+	if err != nil || len(logs) != 1 || logs[0].Trigger != "manual" {
+		t.Fatalf("pre-result logs=%+v err=%v", logs, err)
+	}
+	const triggerTime = "2026-12-03T08:30:05Z"
+	assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, triggerTime, triggerTime)
+	close(release)
+	waitDone(t, done)
+	logs, err = app.store.checkinLogs(t.Context(), "", 50, 0)
+	if err != nil || len(logs) != 2 || logs[0].Trigger != "auto" || logs[0].Status != checkinStatusFailed {
+		t.Fatalf("failed automatic logs=%+v err=%v", logs, err)
+	}
+	assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, triggerTime, triggerTime)
+	resp := handleManagement(app, managementRequest{Method: http.MethodPut, Path: apiPathPrefix + "/settings", Body: []byte(`{"checkin_auto_enabled":false}`)})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("disable=%d %s", resp.StatusCode, resp.Body)
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Body, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if string(settings["checkin_auto_enabled"]) != "false" {
+		t.Fatalf("auto enabled=%s", settings["checkin_auto_enabled"])
+	}
+	assertCheckinTriggerFields(t, settings, true, triggerTime, triggerTime)
+	if err := app.close(); err != nil {
+		t.Fatal(err)
+	}
+	app = newCheckinTickTestApplication(t, dir, manualExec, clock)
+	assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, triggerTime, triggerTime)
+	clock.Set(time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
+	assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), false, "", triggerTime)
+	resp = handleManagement(app, managementRequest{Method: http.MethodPut, Path: apiPathPrefix + "/settings", Body: []byte(`{"checkin_today_auto_triggered":true}`)})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("read-only trigger accepted=%d %s", resp.StatusCode, resp.Body)
+	}
+}
+
+func TestManagementCheckinAutoTriggerStatusLegacy(t *testing.T) {
+	for _, scenario := range []string{"retained-and-pruned", "unconsumed", "absolute-history"} {
+		t.Run(scenario, func(t *testing.T) {
+			clock := &testClock{now: time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC)}
+			app := newCheckinTickTestApplication(t, t.TempDir(), &testCheckinExecutor{}, clock)
+			id := addDailyCheckinSite(t, app)
+			if scenario == "absolute-history" {
+				clock.Set(time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local))
+				if _, err := app.store.db.Exec(`INSERT INTO checkin_daily(local_date,auto_consumed,auto_triggered_at) VALUES
+('2026-12-04',1,'2026-12-03T10:15:00Z'),('2026-12-03',1,'2026-12-03T11:00:00Z')
+ON CONFLICT(local_date) DO UPDATE SET auto_consumed=excluded.auto_consumed,auto_triggered_at=excluded.auto_triggered_at`); err != nil {
+					t.Fatal(err)
+				}
+				observed := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+				if err := app.store.recordCheckinResult(t.Context(), "legacy", "auto", CheckinResult{SiteID: id, Status: checkinStatusFailed, ObservedAt: observed}); err != nil {
+					t.Fatal(err)
+				}
+				fields := managementCheckinTriggerFields(t, app)
+				if _, exists := fields["checkin_effective_timezone"]; exists {
+					t.Fatalf("server timezone name must remain absent: %s", fields["checkin_effective_timezone"])
+				}
+				wantLast := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC).In(time.Local).Format(time.RFC3339)
+				assertCheckinTriggerFields(t, fields, false, "", wantLast)
+				return
+			}
+			configureDailyCheckin(t, app, "08:30", "08:30", "Asia/Tokyo")
+			if scenario == "retained-and-pruned" {
+				if _, err := app.store.db.Exec(`UPDATE checkin_daily SET auto_consumed=1,auto_triggered_at=NULL WHERE local_date='2026-12-03'`); err != nil {
+					t.Fatal(err)
+				}
+				assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, "", "")
+			}
+			record := func(trigger string, observed time.Time) {
+				t.Helper()
+				if err := app.store.recordCheckinResult(t.Context(), "legacy", trigger, CheckinResult{SiteID: id, Status: checkinStatusFailed, ObservedAt: observed}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			record("auto", time.Date(2026, 12, 2, 23, 30, 34, 789_000_000, time.UTC))
+			if scenario == "unconsumed" {
+				assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), false, "", "2026-12-03T08:30:34+09:00")
+				return
+			}
+			record("auto", time.Date(2026, 12, 2, 14, 59, 59, 0, time.UTC))
+			for i := 0; i < 498; i++ {
+				record("manual", clock.Now())
+			}
+			logs, err := app.store.checkinLogs(t.Context(), "", 50, 0)
+			if err != nil || len(logs) != 50 {
+				t.Fatalf("recent logs=%d err=%v", len(logs), err)
+			}
+			for _, log := range logs {
+				if log.Trigger != "manual" {
+					t.Fatalf("recent page has automatic log: %+v", log)
+				}
+			}
+			assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, "2026-12-03T08:30:34+09:00", "2026-12-02T23:59:59+09:00")
+			record("manual", clock.Now())
+			var count int
+			if err := app.store.db.QueryRow(`SELECT count(*) FROM checkin_logs`).Scan(&count); err != nil || count != 500 {
+				t.Fatalf("retained logs=%d err=%v", count, err)
+			}
+			assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, "", "2026-12-02T23:59:59+09:00")
+			record("manual", clock.Now())
+			assertCheckinTriggerFields(t, managementCheckinTriggerFields(t, app), true, "", "")
+		})
+	}
+}
+
 func TestManagementCheckinLifecycleAndValidation(t *testing.T) {
 	release := make(chan struct{})
 	exec := &testCheckinExecutor{release: release, started: make(chan CheckinSiteSecret, 4)}

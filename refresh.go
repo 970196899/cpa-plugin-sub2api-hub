@@ -174,7 +174,7 @@ func (a *application) close() error {
 }
 
 func (a *application) state(ctx context.Context) (StateResponse, error) {
-	settings, plan, errSettings := a.store.checkinSettingsForDay(ctx, a.nowFunc())
+	settings, plan, errSettings := a.store.readCheckinSettingsForDay(ctx, a.nowFunc(), true)
 	if errSettings != nil {
 		return StateResponse{}, errSettings
 	}
@@ -197,7 +197,7 @@ func (a *application) state(ctx context.Context) (StateResponse, error) {
 	return StateResponse{
 		Version:           pluginVersion,
 		DataDir:           a.dataDir,
-		Settings:          settingsView(settings, plan.Minute),
+		Settings:          settingsView(settings, plan),
 		Providers:         providers,
 		ActiveBatch:       a.activeStatus(),
 		LatestBatch:       latest,
@@ -216,7 +216,7 @@ func (a *application) updateSettings(ctx context.Context, update SettingsUpdate)
 	}
 	a.notifyScheduler()
 	a.notifyCheckinScheduler()
-	return settingsView(settings, plan.Minute), nil
+	return settingsView(settings, plan), nil
 }
 
 func (a *application) replaceProviders(ctx context.Context, inputs []ProviderInput) ([]ProviderView, error) {

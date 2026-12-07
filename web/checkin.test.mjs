@@ -20,6 +20,7 @@ function loadCheckinHelpersFromHTML() {
   const wrapper = `${block}
 exports.parseCheckinScheduleRange = typeof parseCheckinScheduleRange === 'function' ? parseCheckinScheduleRange : undefined;
 exports.resolveEffectiveCheckinTimezone = resolveEffectiveCheckinTimezone;
+exports.checkinAutoTriggerStatusText = typeof checkinAutoTriggerStatusText === 'function' ? checkinAutoTriggerStatusText : undefined;
 exports.buildCheckinSitePatch = buildCheckinSitePatch;
 exports.checkinStatusPresentation = checkinStatusPresentation;
 exports.checkinMessageKey = typeof checkinMessageKey === 'function' ? checkinMessageKey : undefined;
@@ -31,6 +32,68 @@ exports.createCheckinAutosaveController = typeof createCheckinAutosaveController
   vm.compileFunction(wrapper, ['exports'], { filename: 'web/index.html#checkin-helpers' })(helpers);
   return helpers;
 }
+
+function checkinTranslations() {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  return JSON.parse(html.match(/<script id="translations" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+}
+
+function checkinTranslate(locale = 'zh-CN') {
+  const entries = checkinTranslations()[locale];
+  return (key, values = {}) => (entries[key] || key).replace(/\{(\w+)\}/g, (_, name) => values[name] ?? `{${name}}`);
+}
+
+test('checkin auto trigger renders four states in every locale', () => {
+  const translations = checkinTranslations();
+  const statusText = loadCheckinHelpersFromHTML().checkinAutoTriggerStatusText;
+  assert.equal(typeof statusText, 'function');
+  const keys = ['autoTriggerTodayAt', 'autoTriggerTodayUnknown', 'autoTriggerNotTodayWithLast', 'autoTriggerNotTodayNoHistory'];
+  const expected = {
+    'zh-CN': ['今日自动签到：已触发（{time}）', '今日自动签到：已触发（时间未知）', '今日自动签到：未触发 · 上次触发：{time}', '今日自动签到：未触发（暂无自动触发记录）'],
+    'zh-TW': ['今日自動簽到：已觸發（{time}）', '今日自動簽到：已觸發（時間未知）', '今日自動簽到：未觸發 · 上次觸發：{time}', '今日自動簽到：未觸發（暫無自動觸發記錄）'],
+    en: ["Today's automatic check-in: Triggered ({time})", "Today's automatic check-in: Triggered (time unknown)", "Today's automatic check-in: Not triggered · Last trigger: {time}", "Today's automatic check-in: Not triggered (no automatic trigger records)"],
+    ru: ['Автоматическая отметка сегодня: запущена ({time})', 'Автоматическая отметка сегодня: запущена (время неизвестно)', 'Автоматическая отметка сегодня: не запущена · Последний запуск: {time}', 'Автоматическая отметка сегодня: не запущена (записей об автоматических запусках нет)']
+  };
+  for (const [locale, texts] of Object.entries(expected)) {
+    const translate = checkinTranslate(locale);
+    for (const [i, key] of keys.entries()) assert.equal(translations[locale]['checkin.' + key], texts[i]);
+    const precise = '2026-12-03T08:30:05+09:00';
+    const states = [
+      { checkin_today_auto_triggered: true, checkin_today_auto_triggered_at: precise },
+      { checkin_today_auto_triggered: true, checkin_last_auto_triggered_at: precise },
+      { checkin_today_auto_triggered: false, checkin_last_auto_triggered_at: precise },
+      { checkin_today_auto_triggered: false }
+    ];
+    for (const [i, settings] of states.entries()) {
+      assert.equal(statusText({ checkin_auto_enabled: false, ...settings }, translate), texts[i].replace('{time}', '2026-12-03 08:30:05'));
+    }
+    for (const invalid of ['', 'not-a-time', null, 42]) {
+      assert.equal(statusText({ checkin_today_auto_triggered: true, checkin_today_auto_triggered_at: invalid, checkin_last_auto_triggered_at: precise }, translate), texts[1]);
+      assert.equal(statusText({ checkin_today_auto_triggered: false, checkin_last_auto_triggered_at: invalid }, translate), texts[3]);
+    }
+    assert.equal(statusText({}, translate), '—');
+    assert.equal(statusText({ checkin_today_auto_triggered: 'false' }, translate), '—');
+  }
+});
+
+test('checkin auto trigger trusts backend status across browser dates', t => {
+  const statusText = loadCheckinHelpersFromHTML().checkinAutoTriggerStatusText;
+  assert.equal(typeof statusText, 'function');
+  const oldTimezone = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-03T10:00:00Z') });
+    assert.equal(new Date().getDate(), 3);
+    assert.equal(new Date('2026-12-03T08:30:05+09:00').getDate(), 2);
+    assert.equal(statusText({ checkin_today_auto_triggered: true, checkin_today_auto_triggered_at: '2026-12-03T08:30:05+09:00' }, checkinTranslate()), '今日自动签到：已触发（2026-12-03 08:30:05）');
+    assert.equal(new Date('2026-12-03T23:59:40+14:00').getDate(), new Date().getDate());
+    assert.equal(statusText({ checkin_today_auto_triggered: false, checkin_last_auto_triggered_at: '2026-12-03T23:59:40+14:00' }, checkinTranslate()), '今日自动签到：未触发 · 上次触发：2026-12-03 23:59:40');
+  } finally {
+    t.mock.timers.reset();
+    if (oldTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = oldTimezone;
+  }
+});
 
 test('checkin range form validates endpoints and keeps boundary minutes', () => {
   const { parseCheckinScheduleRange: parse } = loadCheckinHelpersFromHTML();
@@ -201,7 +264,7 @@ function settingsPageFixture() {
     usageDays: '30', usageStartDate: '', usageEndDate: '', usageTimezone: 'Asia/Tokyo', retryCount: '0',
     concurrency: '4', timeoutSeconds: '15', intervalMinutes: '60', globalProxy: 'http://fixture.example',
     cleanupHour: '3', cleanupAutoDays: '30', cleanupTimezone: 'Asia/Shanghai',
-    checkinScheduleStart: '07:31', checkinScheduleEnd: '09:31', checkinTodayPlan: '', checkinEffectiveTz: ''
+    checkinScheduleStart: '07:31', checkinScheduleEnd: '09:31', checkinTodayPlan: '', checkinEffectiveTz: '', checkinAutoTriggerStatus: ''
   }).map(([key, value]) => [key, { value }]));
   const requests = [], messages = [];
   const authFetch = (url, options = {}) => {
@@ -211,11 +274,12 @@ function settingsPageFixture() {
   };
   const el = id => controls[id] ||= {};
   const document = { querySelector: () => ({ checked: true }) };
-  const t = (key, params) => params?.tz || key;
+  const translate = checkinTranslate();
+  const t = (key, params) => params?.tz || (key.startsWith('checkin.autoTrigger') ? translate(key, params) : key);
   const noop = () => {};
   const block = html.split('// @provider-name-helpers:start')[1].split('// @provider-name-helpers:end')[0];
   const writer = html.match(/^    const settingsWriter = createSettingsWriter\(\{.*?^    \}\);/ms)?.[0] || '';
-  const methods = ['createSessionLoginRunner', 'saveCleanupSettings', 'saveSettings', 'clearGlobalProxy', 'reloadState', 'reloadEverything', 'readSettingsSnapshot', 'renderCheckinScheduleMeta', 'renderCheckinSettings', 'resolveEffectiveCheckinTimezone', 'createSettingsWriter'];
+  const methods = ['createSessionLoginRunner', 'saveCleanupSettings', 'saveSettings', 'clearGlobalProxy', 'reloadState', 'reloadEverything', 'readSettingsSnapshot', 'renderCheckinScheduleMeta', 'renderCheckinSettings', 'resolveEffectiveCheckinTimezone', 'checkinAutoTriggerStatusText', 'createSettingsWriter'];
   const page = vm.compileFunction(`
     requireBlock();
     ${block}
@@ -231,13 +295,50 @@ function settingsPageFixture() {
     const renderCheckinPage = () => { if (typeof renderCheckinScheduleMeta === 'function') renderCheckinScheduleMeta(); };
     const renderAll = renderCheckinPage;
     ${writer}
-    return {saveCleanupSettings,saveSettings,clearGlobalProxy,reloadState,reloadEverything,renderCheckinSettings,sessionLoginRunner,getState:()=>state};
+    return {saveCleanupSettings,saveSettings,clearGlobalProxy,reloadState,reloadEverything,renderCheckinSettings,sessionLoginRunner,saveSettingsPatch:settingsWriter.save,getState:()=>state};
   `, ['authFetch', 'el', 'document', 't', 'noop', 'messages', 'requireBlock'])(authFetch, el, document, t, noop, messages, noop);
   return { ...page, controls, requests, messages };
 }
 
 const afterTurn = () => new Promise(resolve => setImmediate(resolve));
 const snapshot = (minute, timezone = 'UTC') => ({ providers: [{ id: 'p' }], settings: { checkin_today_plan_time: minute, checkin_effective_timezone: timezone } });
+
+test('checkin auto trigger polling and settings writes keep status and drafts', { timeout: 2000 }, async () => {
+  const html = fs.readFileSync(indexHTMLPath, 'utf8');
+  assert.match(html, /<section class="band">\s*<div class="section-head">\s*<h3 data-i18n="checkin.settingsTitle">[\s\S]*?id="checkinTodayPlan">[^<]*<\/output><\/p>\s*<p class="muted small"><output id="checkinAutoTriggerStatus">—<\/output><\/p>\s*<div class="checkin-settings-grid">/);
+  const f = settingsPageFixture();
+  const notTriggered = { ...snapshot('08:47'), settings: { ...snapshot('08:47').settings, checkin_auto_enabled: true, checkin_today_auto_triggered: false } };
+  const triggered = { ...snapshot('08:47'), settings: { ...snapshot('08:47').settings, checkin_auto_enabled: true, checkin_today_auto_triggered: true, checkin_today_auto_triggered_at: '2026-12-03T08:30:05Z', checkin_last_auto_triggered_at: '2026-12-03T08:30:05Z' } };
+  let read = f.reloadState(false);
+  f.requests.at(-1).resolve(notTriggered);
+  await read;
+  assert.equal(f.controls.checkinAutoTriggerStatus.textContent, '今日自动签到：未触发（暂无自动触发记录）');
+  read = f.reloadState(false);
+  f.requests.at(-1).resolve(triggered);
+  await read;
+  const assertPreciseAndDrafts = () => {
+    assert.equal(f.controls.checkinAutoTriggerStatus.textContent, '今日自动签到：已触发（2026-12-03 08:30:05）');
+    assert.equal(f.controls.checkinTodayPlan.textContent, '08:47');
+    assert.equal(f.controls.checkinScheduleStart.value, '07:31');
+    assert.equal(f.controls.checkinScheduleEnd.value, '09:31');
+  };
+  assertPreciseAndDrafts();
+  const staleRead = f.reloadState(false);
+  const save = f.saveSettingsPatch({ checkin_auto_enabled: false });
+  await afterTurn();
+  assert.deepEqual(f.requests.map(r => r.method), ['GET', 'GET', 'GET', 'PUT']);
+  assert.deepEqual(f.requests[3].body, { checkin_auto_enabled: false });
+  assert.ok(f.requests.slice(0, 3).every(r => r.url.endsWith('/state')));
+  assert.ok(f.requests[3].url.endsWith('/settings'));
+  f.requests[3].resolve({ ...triggered.settings, checkin_auto_enabled: false });
+  await save;
+  assertPreciseAndDrafts();
+  f.requests[2].resolve(notTriggered);
+  await staleRead;
+  assertPreciseAndDrafts();
+  assert.equal(f.requests.length, 4);
+  assert.equal(f.getState().settings.checkin_auto_enabled, false);
+});
 
 test('checkin plan display updates without rewriting schedule drafts', { timeout: 2000 }, async () => {
   const html = fs.readFileSync(indexHTMLPath, 'utf8');

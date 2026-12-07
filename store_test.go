@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -553,8 +554,8 @@ PRAGMA user_version = 5;
 	defer func() { _ = storage.close() }()
 
 	var version int
-	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
-		t.Fatalf("schema version = %d, %v; want 8", version, err)
+	if err := storage.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+		t.Fatalf("schema version = %d, %v; want 9", version, err)
 	}
 	settings, err := storage.settings(ctx)
 	if err != nil {
@@ -705,6 +706,218 @@ func newCheckinRefreshStore(t *testing.T) (*store, string) {
 		t.Fatalf("sites: %+v, %v", views, err)
 	}
 	return s, views[0].ID
+}
+
+func TestStoreMigratesCheckinAutoTriggerV9(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), dataDirectory)
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	s, err := openStoreAt(dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has, err := tableHasColumn(ctx, s.db, "checkin_daily", "auto_triggered_at"); err != nil {
+		t.Fatal(err)
+	} else if has {
+		if _, err := s.db.Exec(`ALTER TABLE checkin_daily DROP COLUMN auto_triggered_at`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version=8;
+DELETE FROM checkin_daily;
+INSERT INTO checkin_daily(local_date,plan_key,planned_minute,auto_consumed) VALUES
+('2026-12-02','fixture-a','08:30',1),
+('2026-12-03','fixture-b','08:31',0);`); err != nil {
+		_ = s.close()
+		t.Fatal(err)
+	}
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for reopen := 0; reopen < 2; reopen++ {
+		s, err = openStoreAt(dir, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version int
+		if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 9 {
+			_ = s.close()
+			t.Fatalf("schema version = %d, %v; want 9", version, err)
+		}
+		rows, err := s.db.Query(`SELECT local_date,plan_key,planned_minute,auto_consumed,auto_triggered_at FROM checkin_daily ORDER BY local_date`)
+		if err != nil {
+			_ = s.close()
+			t.Fatal(err)
+		}
+		type dailyRow struct {
+			date, key, minute string
+			consumed          int
+			triggeredAt       sql.NullString
+		}
+		var got []dailyRow
+		for rows.Next() {
+			var row dailyRow
+			if err := rows.Scan(&row.date, &row.key, &row.minute, &row.consumed, &row.triggeredAt); err != nil {
+				_ = rows.Close()
+				_ = s.close()
+				t.Fatal(err)
+			}
+			got = append(got, row)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			_ = s.close()
+			t.Fatal(err)
+		}
+		_ = rows.Close()
+		want := []dailyRow{
+			{date: "2026-12-02", key: "fixture-a", minute: "08:30", consumed: 1},
+			{date: "2026-12-03", key: "fixture-b", minute: "08:31", consumed: 0},
+		}
+		if len(got) != len(want) {
+			_ = s.close()
+			t.Fatalf("daily rows = %+v; want %+v", got, want)
+		}
+		for i := range want {
+			if got[i].date != want[i].date || got[i].key != want[i].key || got[i].minute != want[i].minute || got[i].consumed != want[i].consumed || got[i].triggeredAt.Valid {
+				_ = s.close()
+				t.Fatalf("daily row %d = %+v; want %+v with NULL trigger time", i, got[i], want[i])
+			}
+		}
+		if err := s.close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStoreCheckinAutoTriggerClaim(t *testing.T) {
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s, id := newCheckinRefreshStore(t)
+	enabled, start, end, zone, token := true, "08:30", "08:30", "Asia/Shanghai", "fixture-access"
+	if _, err := s.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: id, Enabled: &enabled, Token: &token}); err != nil {
+		t.Fatal(err)
+	}
+	planAt := time.Date(2026, 12, 3, 8, 29, 0, 0, location)
+	settings, plan, err := s.updateSettings(ctx, SettingsUpdate{
+		CheckinAutoEnabled: &enabled, CheckinScheduleStart: &start, CheckinScheduleEnd: &end, CheckinTimezone: &zone,
+	}, planAt)
+	if err != nil || plan.Date != "2026-12-03" || plan.Minute != "08:30" {
+		t.Fatalf("settings=%+v plan=%+v err=%v", settings, plan, err)
+	}
+	triggerAt := time.Date(2026, 12, 3, 8, 30, 5, 999_000_000, location)
+	clockReads := 0
+	claimed, err := s.claimAutoCheckinSites(ctx, func() time.Time {
+		clockReads++
+		return triggerAt
+	}, settings, plan)
+	if err != nil || len(claimed) != 1 || clockReads != 1 {
+		t.Fatalf("first claim=%+v clockReads=%d err=%v", claimed, clockReads, err)
+	}
+	assertClaim := func(want string) {
+		t.Helper()
+		var consumed int
+		var triggeredAt sql.NullString
+		if err := s.db.QueryRow(`SELECT auto_consumed,auto_triggered_at FROM checkin_daily WHERE local_date=?`, plan.Date).Scan(&consumed, &triggeredAt); err != nil {
+			t.Fatal(err)
+		}
+		if consumed != 1 || !triggeredAt.Valid || triggeredAt.String != want {
+			t.Fatalf("consumed=%d triggeredAt=%+v; want 1 and %q", consumed, triggeredAt, want)
+		}
+	}
+	assertClaim("2026-12-03T00:30:05Z")
+
+	clockReads = 0
+	retried, err := s.claimAutoCheckinSites(ctx, func() time.Time {
+		clockReads++
+		return triggerAt.Add(15 * time.Second)
+	}, settings, plan)
+	if err != nil || len(retried) != 0 || clockReads != 1 {
+		t.Fatalf("retry=%+v clockReads=%d err=%v", retried, clockReads, err)
+	}
+	assertClaim("2026-12-03T00:30:05Z")
+
+	dir := s.dataDir
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openStoreAt(dir, planAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close()
+	var consumed int
+	var triggeredAt sql.NullString
+	if err := reopened.db.QueryRow(`SELECT auto_consumed,auto_triggered_at FROM checkin_daily WHERE local_date=?`, plan.Date).Scan(&consumed, &triggeredAt); err != nil || consumed != 1 || !triggeredAt.Valid || triggeredAt.String != "2026-12-03T00:30:05Z" {
+		t.Fatalf("restart consumed=%d triggeredAt=%+v err=%v", consumed, triggeredAt, err)
+	}
+
+	for _, scenario := range []string{"no eligible site", "past end minute", "next day", "SQL rejection", "cancelled context"} {
+		t.Run(scenario, func(t *testing.T) {
+			store, siteID := newCheckinRefreshStore(t)
+			scenarioSettings, siteStart, siteEnd, siteZone, siteToken := true, "08:30", "08:30", "Asia/Shanghai", "fixture-access"
+			if scenario != "no eligible site" {
+				if _, err := store.updateCheckinSite(ctx, CheckinSiteUpdate{SiteID: siteID, Enabled: &scenarioSettings, Token: &siteToken}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, dayPlan, err := store.updateSettings(ctx, SettingsUpdate{
+				CheckinAutoEnabled: &scenarioSettings, CheckinScheduleStart: &siteStart, CheckinScheduleEnd: &siteEnd, CheckinTimezone: &siteZone,
+			}, planAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimAt := time.Date(2026, 12, 3, 8, 30, 5, 0, location)
+			if scenario == "past end minute" {
+				claimAt = time.Date(2026, 12, 3, 8, 31, 0, 0, location)
+			}
+			if scenario == "next day" {
+				claimAt = time.Date(2026, 12, 4, 8, 30, 5, 0, location)
+			}
+			if scenario == "SQL rejection" {
+				if _, err := store.db.Exec(`CREATE TRIGGER reject_auto_claim BEFORE UPDATE OF auto_consumed ON checkin_daily BEGIN SELECT RAISE(ABORT,'fixture'); END;`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			claimCtx := ctx
+			if scenario == "cancelled context" {
+				var cancel context.CancelFunc
+				claimCtx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			reads := 0
+			claimed, err := store.claimAutoCheckinSites(claimCtx, func() time.Time {
+				reads++
+				return claimAt
+			}, settings, dayPlan)
+			if len(claimed) != 0 || reads > 1 {
+				t.Fatalf("claim=%+v clock reads=%d", claimed, reads)
+			}
+			switch scenario {
+			case "SQL rejection":
+				if err == nil || !strings.Contains(err.Error(), "fixture") {
+					t.Fatalf("SQL rejection error = %v; want fixture", err)
+				}
+			case "cancelled context":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("cancelled claim error = %v; want context.Canceled", err)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("claim error = %v", err)
+				}
+			}
+			var consumed int
+			var triggeredAt sql.NullString
+			if err := store.db.QueryRow(`SELECT auto_consumed,auto_triggered_at FROM checkin_daily WHERE local_date=?`, dayPlan.Date).Scan(&consumed, &triggeredAt); err != nil || consumed != 0 || triggeredAt.Valid {
+				t.Fatalf("rejected claim consumed=%d triggeredAt=%+v err=%v", consumed, triggeredAt, err)
+			}
+		})
+	}
 }
 
 func TestStoreMigratesCheckinDailyV8Once(t *testing.T) {
@@ -862,7 +1075,7 @@ DROP TABLE checkin_sites; ALTER TABLE old_sites RENAME TO checkin_sites; PRAGMA 
 					t.Fatal(err)
 				}
 				var version int
-				if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 8 {
+				if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 9 {
 					t.Fatalf("version=%d err=%v", version, err)
 				}
 				views, err := s.checkinSiteViews(ctx)

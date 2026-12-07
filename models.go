@@ -67,29 +67,32 @@ type Settings struct {
 }
 
 type SettingsView struct {
-	GlobalProxyConfigured    bool      `json:"global_proxy_configured"`
-	GlobalProxyHint          string    `json:"global_proxy_hint,omitempty"`
-	Concurrency              int       `json:"concurrency"`
-	TimeoutSeconds           int       `json:"timeout_seconds"`
-	RetryCount               int       `json:"retry_count"`
-	AutoRefresh              bool      `json:"auto_refresh"`
-	RefreshIntervalMinutes   int       `json:"refresh_interval_minutes"`
-	UsageDays                int       `json:"usage_days"`
-	UsageStartDate           string    `json:"usage_start_date"`
-	UsageEndDate             string    `json:"usage_end_date"`
-	UsageTimezone            string    `json:"usage_timezone"`
-	CleanupAutoEnabled       bool      `json:"cleanup_auto_enabled"`
-	CleanupHour              int       `json:"cleanup_hour"`
-	CleanupDays              int       `json:"cleanup_days"`
-	CleanupTimezone          string    `json:"cleanup_timezone"`
-	CleanupProviderIDs       []string  `json:"cleanup_provider_ids,omitempty"`
-	CheckinAutoEnabled       bool      `json:"checkin_auto_enabled"`
-	CheckinScheduleStart     string    `json:"checkin_schedule_start"`
-	CheckinScheduleEnd       string    `json:"checkin_schedule_end"`
-	CheckinTodayPlanTime     string    `json:"checkin_today_plan_time"`
-	CheckinTimezone          string    `json:"checkin_timezone"`
-	CheckinEffectiveTimezone string    `json:"checkin_effective_timezone,omitempty"`
-	UpdatedAt                time.Time `json:"updated_at"`
+	GlobalProxyConfigured       bool       `json:"global_proxy_configured"`
+	GlobalProxyHint             string     `json:"global_proxy_hint,omitempty"`
+	Concurrency                 int        `json:"concurrency"`
+	TimeoutSeconds              int        `json:"timeout_seconds"`
+	RetryCount                  int        `json:"retry_count"`
+	AutoRefresh                 bool       `json:"auto_refresh"`
+	RefreshIntervalMinutes      int        `json:"refresh_interval_minutes"`
+	UsageDays                   int        `json:"usage_days"`
+	UsageStartDate              string     `json:"usage_start_date"`
+	UsageEndDate                string     `json:"usage_end_date"`
+	UsageTimezone               string     `json:"usage_timezone"`
+	CleanupAutoEnabled          bool       `json:"cleanup_auto_enabled"`
+	CleanupHour                 int        `json:"cleanup_hour"`
+	CleanupDays                 int        `json:"cleanup_days"`
+	CleanupTimezone             string     `json:"cleanup_timezone"`
+	CleanupProviderIDs          []string   `json:"cleanup_provider_ids,omitempty"`
+	CheckinAutoEnabled          bool       `json:"checkin_auto_enabled"`
+	CheckinScheduleStart        string     `json:"checkin_schedule_start"`
+	CheckinScheduleEnd          string     `json:"checkin_schedule_end"`
+	CheckinTodayPlanTime        string     `json:"checkin_today_plan_time"`
+	CheckinTodayAutoTriggered   bool       `json:"checkin_today_auto_triggered"`
+	CheckinTodayAutoTriggeredAt *time.Time `json:"checkin_today_auto_triggered_at,omitempty"`
+	CheckinLastAutoTriggeredAt  *time.Time `json:"checkin_last_auto_triggered_at,omitempty"`
+	CheckinTimezone             string     `json:"checkin_timezone"`
+	CheckinEffectiveTimezone    string     `json:"checkin_effective_timezone,omitempty"`
+	UpdatedAt                   time.Time  `json:"updated_at"`
 }
 
 type SettingsUpdate struct {

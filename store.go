@@ -18,7 +18,7 @@ import (
 const (
 	databaseFileName     = "sub2api-hub.db"
 	timeFormat           = time.RFC3339Nano
-	currentSchemaVersion = 8
+	currentSchemaVersion = 9
 )
 
 type store struct {
@@ -201,7 +201,8 @@ CREATE TABLE IF NOT EXISTS checkin_daily (
     local_date TEXT PRIMARY KEY,
     plan_key TEXT NOT NULL DEFAULT '',
     planned_minute TEXT NOT NULL DEFAULT '',
-    auto_consumed INTEGER NOT NULL DEFAULT 0
+    auto_consumed INTEGER NOT NULL DEFAULT 0,
+    auto_triggered_at TEXT
 );
 INSERT OR IGNORE INTO settings (
     id, concurrency, timeout_seconds, auto_refresh,
@@ -237,6 +238,7 @@ INSERT OR IGNORE INTO settings (
 		{table: "balance_history", column: "billing_error", statement: "ALTER TABLE balance_history ADD COLUMN billing_error TEXT NOT NULL DEFAULT ''"},
 		{table: "checkin_sites", column: "refresh_token_cipher", statement: "ALTER TABLE checkin_sites ADD COLUMN refresh_token_cipher BLOB"},
 		{table: "checkin_sites", column: "refresh_token_fingerprint", statement: "ALTER TABLE checkin_sites ADD COLUMN refresh_token_fingerprint TEXT NOT NULL DEFAULT ''"},
+		{table: "checkin_daily", column: "auto_triggered_at", statement: "ALTER TABLE checkin_daily ADD COLUMN auto_triggered_at TEXT"},
 	}
 	for _, migration := range migrations {
 		hasColumn, errColumn := tableHasColumn(ctx, tx, migration.table, migration.column)
@@ -491,6 +493,9 @@ WHERE id = 1`, proxyCipher, current.Concurrency, current.TimeoutSeconds, current
 	if err != nil {
 		return Settings{}, checkinDayPlan{}, err
 	}
+	if err = checkinTriggerTimesTx(ctx, tx, current, &plan); err != nil {
+		return Settings{}, checkinDayPlan{}, err
+	}
 	if err = tx.Commit(); err != nil {
 		return Settings{}, checkinDayPlan{}, err
 	}
@@ -498,8 +503,9 @@ WHERE id = 1`, proxyCipher, current.Concurrency, current.TimeoutSeconds, current
 }
 
 type checkinDayPlan struct {
-	Date, Key, Minute string
-	Consumed          bool
+	Date, Key, Minute                         string
+	Consumed                                  bool
+	TodayAutoTriggeredAt, LastAutoTriggeredAt *time.Time
 }
 
 func checkinPlanKey(settings Settings) string {
@@ -539,6 +545,10 @@ ON CONFLICT(local_date) DO UPDATE SET plan_key=excluded.plan_key, planned_minute
 }
 
 func (s *store) checkinSettingsForDay(ctx context.Context, now time.Time) (Settings, checkinDayPlan, error) {
+	return s.readCheckinSettingsForDay(ctx, now, false)
+}
+
+func (s *store) readCheckinSettingsForDay(ctx context.Context, now time.Time, includeTriggerTimes bool) (Settings, checkinDayPlan, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Settings{}, checkinDayPlan{}, err
@@ -552,7 +562,73 @@ func (s *store) checkinSettingsForDay(ctx context.Context, now time.Time) (Setti
 	if err != nil {
 		return Settings{}, checkinDayPlan{}, err
 	}
+	if includeTriggerTimes {
+		if err := checkinTriggerTimesTx(ctx, tx, settings, &plan); err != nil {
+			return Settings{}, checkinDayPlan{}, err
+		}
+	}
 	return settings, plan, tx.Commit()
+}
+
+func checkinTriggerTimesTx(ctx context.Context, tx *sql.Tx, settings Settings, plan *checkinDayPlan) error {
+	var todayRaw, lastRaw sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT
+(SELECT auto_triggered_at FROM checkin_daily WHERE local_date=? AND auto_consumed=1),
+(SELECT MAX(auto_triggered_at) FROM checkin_daily WHERE auto_consumed=1)`, plan.Date).Scan(&todayRaw, &lastRaw); err != nil {
+		return fmt.Errorf("read automatic check-in trigger times: %w", err)
+	}
+	loc := resolveCheckinLocation(settings)
+	parsePrecise := func(raw sql.NullString) (*time.Time, error) {
+		if !raw.Valid || raw.String == "" {
+			return nil, nil
+		}
+		parsed, err := time.Parse(time.RFC3339, raw.String)
+		if err != nil {
+			return nil, fmt.Errorf("parse automatic check-in trigger time: %w", err)
+		}
+		local := parsed.In(loc).Truncate(time.Second)
+		return &local, nil
+	}
+	var err error
+	if plan.TodayAutoTriggeredAt, err = parsePrecise(todayRaw); err != nil {
+		return err
+	}
+	if plan.LastAutoTriggeredAt, err = parsePrecise(lastRaw); err != nil {
+		return err
+	}
+	needToday := plan.Consumed && plan.TodayAutoTriggeredAt == nil
+	needLast := plan.LastAutoTriggeredAt == nil
+	if !needToday && !needLast {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT observed_at FROM checkin_logs WHERE trigger_type='auto' ORDER BY id DESC LIMIT ?`, maxCheckinLogs)
+	if err != nil {
+		return fmt.Errorf("read legacy automatic check-in times: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		observed, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			continue
+		}
+		local := observed.In(loc).Truncate(time.Second)
+		if needLast {
+			plan.LastAutoTriggeredAt = &local
+			needLast = false
+		}
+		if needToday && local.Format(time.DateOnly) == plan.Date {
+			plan.TodayAutoTriggeredAt = &local
+			needToday = false
+		}
+		if !needToday && !needLast {
+			break
+		}
+	}
+	return rows.Err()
 }
 
 type encryptedProvider struct {
@@ -1618,10 +1694,11 @@ func (s *store) claimAutoCheckinSites(ctx context.Context, now func() time.Time,
 	if err != nil || len(sites) == 0 {
 		return nil, err
 	}
-	if !plan.canStart(now(), settings) {
+	claimAt := now()
+	if !plan.canStart(claimAt, settings) {
 		return nil, nil
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE checkin_daily SET auto_consumed=1 WHERE local_date=? AND plan_key=? AND planned_minute=? AND auto_consumed=0`, plan.Date, plan.Key, plan.Minute)
+	result, err := tx.ExecContext(ctx, `UPDATE checkin_daily SET auto_consumed=1, auto_triggered_at=? WHERE local_date=? AND plan_key=? AND planned_minute=? AND auto_consumed=0`, claimAt.UTC().Format(time.RFC3339), plan.Date, plan.Key, plan.Minute)
 	if err != nil {
 		return nil, fmt.Errorf("claim daily check-in: %w", err)
 	}
@@ -1859,31 +1936,34 @@ func proxyHint(raw string) string {
 	return strings.ToLower(parsed.Scheme) + "://" + parsed.Host
 }
 
-func settingsView(value Settings, planMinute string) SettingsView {
+func settingsView(value Settings, plan checkinDayPlan) SettingsView {
 	return SettingsView{
-		GlobalProxyConfigured:    value.GlobalProxy != "",
-		GlobalProxyHint:          proxyHint(value.GlobalProxy),
-		Concurrency:              value.Concurrency,
-		TimeoutSeconds:           value.TimeoutSeconds,
-		RetryCount:               value.RetryCount,
-		AutoRefresh:              value.AutoRefresh,
-		RefreshIntervalMinutes:   value.RefreshIntervalMinutes,
-		UsageDays:                value.UsageDays,
-		UsageStartDate:           value.UsageStartDate,
-		UsageEndDate:             value.UsageEndDate,
-		UsageTimezone:            value.UsageTimezone,
-		CleanupAutoEnabled:       value.CleanupAutoEnabled,
-		CleanupHour:              value.CleanupHour,
-		CleanupDays:              value.CleanupDays,
-		CleanupTimezone:          value.CleanupTimezone,
-		CleanupProviderIDs:       append([]string(nil), value.CleanupProviderIDs...),
-		CheckinAutoEnabled:       value.CheckinAutoEnabled,
-		CheckinScheduleStart:     value.CheckinScheduleStart,
-		CheckinScheduleEnd:       value.CheckinScheduleEnd,
-		CheckinTodayPlanTime:     planMinute,
-		CheckinTimezone:          value.CheckinTimezone,
-		CheckinEffectiveTimezone: resolveEffectiveCheckinTimezoneName(value),
-		UpdatedAt:                value.UpdatedAt,
+		GlobalProxyConfigured:       value.GlobalProxy != "",
+		GlobalProxyHint:             proxyHint(value.GlobalProxy),
+		Concurrency:                 value.Concurrency,
+		TimeoutSeconds:              value.TimeoutSeconds,
+		RetryCount:                  value.RetryCount,
+		AutoRefresh:                 value.AutoRefresh,
+		RefreshIntervalMinutes:      value.RefreshIntervalMinutes,
+		UsageDays:                   value.UsageDays,
+		UsageStartDate:              value.UsageStartDate,
+		UsageEndDate:                value.UsageEndDate,
+		UsageTimezone:               value.UsageTimezone,
+		CleanupAutoEnabled:          value.CleanupAutoEnabled,
+		CleanupHour:                 value.CleanupHour,
+		CleanupDays:                 value.CleanupDays,
+		CleanupTimezone:             value.CleanupTimezone,
+		CleanupProviderIDs:          append([]string(nil), value.CleanupProviderIDs...),
+		CheckinAutoEnabled:          value.CheckinAutoEnabled,
+		CheckinScheduleStart:        value.CheckinScheduleStart,
+		CheckinScheduleEnd:          value.CheckinScheduleEnd,
+		CheckinTodayPlanTime:        plan.Minute,
+		CheckinTodayAutoTriggered:   plan.Consumed,
+		CheckinTodayAutoTriggeredAt: plan.TodayAutoTriggeredAt,
+		CheckinLastAutoTriggeredAt:  plan.LastAutoTriggeredAt,
+		CheckinTimezone:             value.CheckinTimezone,
+		CheckinEffectiveTimezone:    resolveEffectiveCheckinTimezoneName(value),
+		UpdatedAt:                   value.UpdatedAt,
 	}
 }
 

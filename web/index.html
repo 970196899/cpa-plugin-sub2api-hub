@@ -232,6 +232,7 @@
           </div>
           <div class="toggle-row"><input id="checkinAutoEnabled" type="checkbox"><label for="checkinAutoEnabled" data-i18n="checkin.autoEnabled">启用每日定时自动签到</label></div>
           <p class="muted small"><span data-i18n="checkin.todayPlan">今日计划签到时间</span> <output id="checkinTodayPlan">—</output></p>
+          <p class="muted small"><output id="checkinAutoTriggerStatus">—</output></p>
           <div class="checkin-settings-grid">
             <div class="checkin-time-range">
               <div><label for="checkinScheduleStart" data-i18n="checkin.scheduleStart">开始时间</label><input id="checkinScheduleStart" type="time" step="60"></div>
@@ -553,6 +554,10 @@
       "checkin.scheduleStart": "开始时间",
       "checkin.scheduleEnd": "结束时间",
       "checkin.todayPlan": "今日计划签到时间",
+      "checkin.autoTriggerTodayAt": "今日自动签到：已触发（{time}）",
+      "checkin.autoTriggerTodayUnknown": "今日自动签到：已触发（时间未知）",
+      "checkin.autoTriggerNotTodayWithLast": "今日自动签到：未触发 · 上次触发：{time}",
+      "checkin.autoTriggerNotTodayNoHistory": "今日自动签到：未触发（暂无自动触发记录）",
       "checkin.timezone": "执行时区（留空沿用数据清理 / 用量统计 / 服务器时区）",
       "checkin.timezonePlaceholder": "留空自动沿用，例如 Asia/Shanghai",
       "checkin.effectiveTimezone": "当前生效时区：{tz}",
@@ -890,6 +895,10 @@
       "checkin.scheduleStart": "開始時間",
       "checkin.scheduleEnd": "結束時間",
       "checkin.todayPlan": "今日計劃簽到時間",
+      "checkin.autoTriggerTodayAt": "今日自動簽到：已觸發（{time}）",
+      "checkin.autoTriggerTodayUnknown": "今日自動簽到：已觸發（時間未知）",
+      "checkin.autoTriggerNotTodayWithLast": "今日自動簽到：未觸發 · 上次觸發：{time}",
+      "checkin.autoTriggerNotTodayNoHistory": "今日自動簽到：未觸發（暫無自動觸發記錄）",
       "checkin.timezone": "執行時區（留空沿用資料清理 / 用量統計 / 伺服器時區）",
       "checkin.timezonePlaceholder": "留空自動沿用，例如 Asia/Shanghai",
       "checkin.effectiveTimezone": "目前生效時區：{tz}",
@@ -1227,6 +1236,10 @@
       "checkin.scheduleStart": "Start time",
       "checkin.scheduleEnd": "End time",
       "checkin.todayPlan": "Today's planned check-in",
+      "checkin.autoTriggerTodayAt": "Today's automatic check-in: Triggered ({time})",
+      "checkin.autoTriggerTodayUnknown": "Today's automatic check-in: Triggered (time unknown)",
+      "checkin.autoTriggerNotTodayWithLast": "Today's automatic check-in: Not triggered · Last trigger: {time}",
+      "checkin.autoTriggerNotTodayNoHistory": "Today's automatic check-in: Not triggered (no automatic trigger records)",
       "checkin.timezone": "Execution timezone (leave blank to inherit cleanup / usage / server timezone)",
       "checkin.timezonePlaceholder": "Auto fallback, e.g. Asia/Shanghai",
       "checkin.effectiveTimezone": "Active timezone: {tz}",
@@ -1564,6 +1577,10 @@
       "checkin.scheduleStart": "Время начала",
       "checkin.scheduleEnd": "Время окончания",
       "checkin.todayPlan": "Время отметки на сегодня",
+      "checkin.autoTriggerTodayAt": "Автоматическая отметка сегодня: запущена ({time})",
+      "checkin.autoTriggerTodayUnknown": "Автоматическая отметка сегодня: запущена (время неизвестно)",
+      "checkin.autoTriggerNotTodayWithLast": "Автоматическая отметка сегодня: не запущена · Последний запуск: {time}",
+      "checkin.autoTriggerNotTodayNoHistory": "Автоматическая отметка сегодня: не запущена (записей об автоматических запусках нет)",
       "checkin.timezone": "Часовой пояс (пусто — как в очистке / статистике / на сервере)",
       "checkin.timezonePlaceholder": "По умолчанию, например Asia/Shanghai",
       "checkin.effectiveTimezone": "Действующий часовой пояс: {tz}",
@@ -3462,6 +3479,18 @@
       return { save, isBusy: () => pending > 0 };
     }
 
+    function checkinAutoTriggerStatusText(settings, translate) {
+      if (typeof settings?.checkin_today_auto_triggered !== 'boolean') return '—';
+      const triggered = settings.checkin_today_auto_triggered;
+      const raw = triggered ? settings.checkin_today_auto_triggered_at : settings.checkin_last_auto_triggered_at;
+      const match = typeof raw === 'string' && raw.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/);
+      const time = match ? match[1] + ' ' + match[2] : '';
+      const key = triggered
+        ? (time ? 'checkin.autoTriggerTodayAt' : 'checkin.autoTriggerTodayUnknown')
+        : (time ? 'checkin.autoTriggerNotTodayWithLast' : 'checkin.autoTriggerNotTodayNoHistory');
+      return translate(key, { time });
+    }
+
     function resolveEffectiveCheckinTimezone(settings) {
       if (!settings || typeof settings !== 'object') return '';
       for (const candidate of [settings.checkin_timezone, settings.cleanup_timezone, settings.usage_timezone]) {
@@ -4927,6 +4956,7 @@
       const effectiveTZ = settings.checkin_effective_timezone || resolveEffectiveCheckinTimezone(settings) || t('checkin.serverDefault');
       el('checkinEffectiveTz').textContent = t('checkin.effectiveTimezone', { tz: effectiveTZ });
       el('checkinTodayPlan').textContent = settings.checkin_today_plan_time || '—';
+      el('checkinAutoTriggerStatus').textContent = checkinAutoTriggerStatusText(settings, t);
     }
 
     function renderCheckinBatch() {
