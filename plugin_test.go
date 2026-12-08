@@ -1189,8 +1189,28 @@ func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
 	if resourceFullPath != "/v0/resource/plugins/sub2api-hub/open" {
 		t.Fatalf("resourceFullPath = %q", resourceFullPath)
 	}
-	if !strings.HasPrefix(pluginVersion, "0.3.3.7") {
-		t.Fatalf("pluginVersion = %q, want prefix 0.3.3.7", pluginVersion)
+	if pluginVersion != "0.3.3.8-dev" && pluginVersion != "0.3.3.8" {
+		t.Fatalf("pluginVersion = %q, want 0.3.3.8-dev or 0.3.3.8", pluginVersion)
+	}
+	for _, check := range []struct{ path, want string }{
+		{"Makefile", "VERSION ?= 0.3.3.8"},
+		{"README.md", "make package VERSION=0.3.3.8"},
+		{"README_CN.md", "make package VERSION=0.3.3.8"},
+	} {
+		content, err := os.ReadFile(check.path)
+		if err != nil {
+			t.Fatalf("read %s: %v", check.path, err)
+		}
+		found := false
+		for _, line := range strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n") {
+			if line == check.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing exact line %q", check.path, check.want)
+		}
 	}
 
 	rawRegistry, err := os.ReadFile("registry.json")
@@ -1222,7 +1242,7 @@ func TestIdentityMigrationAndRegistryConsistency(t *testing.T) {
 	if entry.ID != "sub2api-hub" || !idPattern.MatchString(entry.ID) {
 		t.Fatalf("registry id = %q", entry.ID)
 	}
-	if entry.Name != pluginName || strings.TrimSpace(entry.Description) == "" {
+	if entry.Name != pluginName || strings.TrimSpace(entry.Description) == "" || !strings.Contains(entry.Description, "支持查看每日自动签到的触发状态与时间。") {
 		t.Fatalf("registry name/description = %q / %q", entry.Name, entry.Description)
 	}
 	if entry.Author != pluginAuthor || entry.Repository != pluginRepository || !repoPattern.MatchString(entry.Repository) || entry.Homepage != pluginRepository || entry.License != "MIT" {
